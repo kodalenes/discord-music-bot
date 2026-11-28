@@ -38,6 +38,7 @@ import {
 import { YoutubeBrowseService } from "./YoutubeBrowseService.js";
 
 const URL_REGEX = /^https?:\/\//i;
+const EMPTY_CHANNEL_LEAVE_MS = 5 * 60 * 1000;
 
 const DEFAULT_AUDIO_SETTINGS: CustomAudioSettings = {
   preset: "off",
@@ -201,6 +202,7 @@ export class MusicManager {
   private nodeReady = false;
   private isJoining = false;
   private rejoinTimer: NodeJS.Timeout | null = null;
+  private emptyChannelTimer: NodeJS.Timeout | null = null;
 
   private readonly onStateChange: (state: PlayerState) => void;
   private readonly onStatsChange?: (stats: ListeningStats) => void;
@@ -273,6 +275,7 @@ export class MusicManager {
       );
       this.nodeReady = false;
       this.player = null;
+      this.clearEmptyChannelTimer();
     });
   }
 
@@ -285,6 +288,7 @@ export class MusicManager {
       clearTimeout(this.rejoinTimer);
       this.rejoinTimer = null;
     }
+    this.clearEmptyChannelTimer();
 
     if (this.player) {
       try {
@@ -313,6 +317,7 @@ export class MusicManager {
     if (newState.id === botId && newState.channelId !== targetChannelId) {
       console.warn("[Voice] Bot disconnected from target voice channel.");
       this.player = null;
+      this.clearEmptyChannelTimer();
       if (this.hasHumanUsersInTargetChannel()) {
         this.scheduleRejoin();
       }
@@ -326,6 +331,7 @@ export class MusicManager {
       newState.channelId === targetChannelId &&
       !this.player
     ) {
+      this.clearEmptyChannelTimer();
       this.scheduleRejoin();
     }
 
@@ -333,8 +339,74 @@ export class MusicManager {
       oldState.channelId === targetChannelId ||
       newState.channelId === targetChannelId
     ) {
+      this.syncEmptyChannelLeaveTimer();
       this.emitState();
     }
+  }
+
+  private clearEmptyChannelTimer(): void {
+    if (this.emptyChannelTimer) {
+      clearTimeout(this.emptyChannelTimer);
+      this.emptyChannelTimer = null;
+    }
+  }
+
+  private syncEmptyChannelLeaveTimer(): void {
+    if (!this.discordReady || !this.player) {
+      this.clearEmptyChannelTimer();
+      return;
+    }
+
+    if (this.hasHumanUsersInTargetChannel()) {
+      if (this.emptyChannelTimer) {
+        console.log("[Voice] Listener joined channel; cancelled auto-leave timer.");
+      }
+      this.clearEmptyChannelTimer();
+      return;
+    }
+
+    if (this.emptyChannelTimer) return;
+
+    console.log(
+      "[Voice] Channel has no listeners. Will leave in 5 minutes if nobody joins."
+    );
+    this.emptyChannelTimer = setTimeout(() => {
+      this.emptyChannelTimer = null;
+      void this.leaveIfChannelEmpty();
+    }, EMPTY_CHANNEL_LEAVE_MS);
+  }
+
+  private async leaveIfChannelEmpty(): Promise<void> {
+    if (!this.player || this.hasHumanUsersInTargetChannel()) return;
+
+    console.log(
+      "[Voice] No listeners left in channel for 5 minutes. Leaving voice channel."
+    );
+
+    const activePlayer = this.player;
+    this.player = null;
+
+    if (this.currentTrack) {
+      this.pushHistory(this.currentTrack);
+      this.currentTrack = null;
+      this.paused = false;
+      this.pausedPositionMs = 0;
+      this.trackStartTimestamp = 0;
+    }
+
+    try {
+      await activePlayer.stopTrack();
+    } catch {
+      // Ignore stop error before leaving
+    }
+
+    try {
+      await this.shoukaku.leaveVoiceChannel(config.discord.guildId);
+    } catch (error) {
+      console.warn("[Voice] Error while leaving empty channel:", error);
+    }
+
+    this.emitState();
   }
 
   private hasHumanUsersInTargetChannel(): boolean {
@@ -406,6 +478,8 @@ export class MusicManager {
         `[Voice] Joined "${channel.name}" (${channel.id}) in "${guild.name}".`
       );
 
+      this.syncEmptyChannelLeaveTimer();
+
       // Resume playback if a track was queued while disconnected
       if (!this.currentTrack && this.queue.length > 0) {
         await this.playNext();
@@ -459,6 +533,7 @@ export class MusicManager {
         `[Player] Voice WebSocket closed (code=${data.code}, reason=${data.reason}).`
       );
       this.player = null;
+      this.clearEmptyChannelTimer();
       if (this.hasHumanUsersInTargetChannel()) {
         this.scheduleRejoin();
       }
