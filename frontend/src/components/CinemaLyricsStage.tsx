@@ -84,14 +84,60 @@ export function CinemaLyricsStage({
   onSeekToLine,
 }: CinemaLyricsStageProps) {
   const { openTrackMenu } = useTrackMenu();
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!isActive || activeLyricIndex < 0) return;
-    activeLineRef.current?.scrollIntoView({
-      behavior: "smooth",
-      block: "center",
-    });
+    const container = scrollContainerRef.current;
+    const target = activeLineRef.current;
+    if (!container || !target) return;
+
+    if (scrollRafRef.current !== null) {
+      cancelAnimationFrame(scrollRafRef.current);
+      scrollRafRef.current = null;
+    }
+
+    const prefersReducedMotion = window.matchMedia(
+      "(prefers-reduced-motion: reduce)"
+    ).matches;
+
+    const targetTop = Math.max(
+      0,
+      target.offsetTop - container.clientHeight * 0.46 + target.offsetHeight / 2
+    );
+
+    if (prefersReducedMotion) {
+      container.scrollTop = targetTop;
+      return;
+    }
+
+    const startTop = container.scrollTop;
+    const delta = targetTop - startTop;
+    if (Math.abs(delta) < 1) return;
+
+    const durationMs = 420;
+    const startTime = performance.now();
+
+    const step = (now: number) => {
+      const t = Math.min(1, (now - startTime) / durationMs);
+      const eased = 1 - Math.pow(1 - t, 3);
+      container.scrollTop = startTop + delta * eased;
+      if (t < 1) {
+        scrollRafRef.current = requestAnimationFrame(step);
+      } else {
+        scrollRafRef.current = null;
+      }
+    };
+
+    scrollRafRef.current = requestAnimationFrame(step);
+    return () => {
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
+    };
   }, [activeLyricIndex, isActive]);
 
   const primary = rgbCss(palette.primary);
@@ -373,7 +419,8 @@ export function CinemaLyricsStage({
         )}
 
         <div
-          className="flex-1 overflow-y-auto px-2 sm:px-4"
+          ref={scrollContainerRef}
+          className="flex-1 overflow-y-auto px-2 sm:px-4 relative"
           style={{
             maskImage:
               "linear-gradient(to bottom, transparent 0%, black 14%, black 86%, transparent 100%)",
@@ -396,7 +443,7 @@ export function CinemaLyricsStage({
             </div>
           ) : lyricsData ? (
             displayLines.length > 0 ? (
-              <div className="py-36 space-y-5">
+              <div className="py-40 space-y-5 pr-4 sm:pr-8">
                 {displayLines.map((line, idx) => {
                   const isLineActive = idx === activeLyricIndex;
                   const dist =
@@ -415,33 +462,31 @@ export function CinemaLyricsStage({
                         isLineActive
                           ? {
                               color: "#F5F4F0",
-                              textShadow: `0 0 32px ${rgbCss(palette.highlight, 0.72)}, 0 0 12px ${rgbCss(palette.primary, 0.55)}`,
+                              textShadow: `0 0 28px ${rgbCss(palette.highlight, 0.65)}, 0 0 10px ${rgbCss(palette.primary, 0.5)}`,
                             }
                           : undefined
                       }
-                      className={`group w-full text-left flex items-start gap-3.5 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer origin-left ${
+                      className={`group w-full text-left flex items-start gap-3.5 font-display text-xl sm:text-3xl xl:text-[2.1rem] font-bold leading-[1.28] cursor-pointer origin-left will-change-transform transition-[transform,opacity] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                         isLineActive
-                          ? "font-display text-2xl sm:text-4xl xl:text-[2.65rem] font-extrabold leading-[1.16] scale-[1.03] opacity-100"
+                          ? "scale-[1.05] opacity-100"
                           : dist === 1
-                            ? `font-display text-xl sm:text-2xl xl:text-[1.75rem] font-semibold leading-snug ${
-                                isPast ? "opacity-40" : "opacity-60"
-                              } hover:opacity-95`
+                            ? `scale-[0.9] ${isPast ? "opacity-38" : "opacity-58"} hover:opacity-95`
                             : dist === 2
-                              ? "font-display text-lg sm:text-xl font-medium leading-snug opacity-25 blur-[0.7px] hover:blur-none hover:opacity-80"
-                              : "font-display text-base sm:text-lg font-medium leading-snug opacity-15 blur-[1.6px] hover:blur-none hover:opacity-75"
+                              ? "scale-[0.84] opacity-24 hover:opacity-80"
+                              : "scale-[0.82] opacity-14 hover:opacity-75"
                       }`}
                       title="Bu satıra atla"
                     >
                       <span
-                        className={`mt-2.5 w-1.5 rounded-full shrink-0 transition-all duration-500 ${
-                          isLineActive ? "h-8 sm:h-10 opacity-100" : "h-2 opacity-0"
+                        className={`mt-2.5 w-1.5 h-7 sm:h-9 rounded-full shrink-0 transition-opacity duration-400 ${
+                          isLineActive ? "opacity-100" : "opacity-0"
                         }`}
                         style={{
                           background: `linear-gradient(to bottom, ${highlight}, ${primary})`,
-                          boxShadow: `0 0 14px ${highlight}`,
+                          boxShadow: `0 0 12px ${highlight}`,
                         }}
                       />
-                      <span>{line.text}</span>
+                      <span className="min-w-0 break-words">{line.text}</span>
                     </button>
                   );
                 })}
