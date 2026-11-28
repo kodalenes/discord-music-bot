@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import {
+  ChevronRight,
   CopyPlus,
   ExternalLink,
   FolderPlus,
@@ -88,79 +89,78 @@ export function SavedPlaylists({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
       {/* Custom Editable Playlists */}
-      <div className="bg-[#121212] border border-white/5 rounded-3xl p-5 sm:p-6 shadow-xl space-y-5">
+      <div className="bg-[#0E0E12] border border-white/[0.08] rounded-3xl p-5 sm:p-6 shadow-xl space-y-5">
         <div>
-          <h2 className="text-lg font-bold text-white flex items-center gap-2">
-            <FolderPlus className="w-5 h-5 text-red-500" />
+          <h2 className="font-display text-lg font-bold text-[#F5F4F0] flex items-center gap-2">
+            <FolderPlus className="w-5 h-5 text-rose-500" />
             Site İçi Özel Çalma Listelerim
           </h2>
           <p className="text-xs text-neutral-400 mt-1">
-            Sıfırdan liste oluşturabilir, sitedeki herhangi bir şarkıya sağ
-            tıklayıp ekleyebilir veya YouTube listelerini kopyalayıp düzenleyebilirsin.
+            Sıfırdan liste oluştur, şarkıya sağ tıklayıp ekle veya YouTube
+            listelerini kopyalayıp düzenle.
           </p>
         </div>
 
-        <form
-          onSubmit={handleCreateCustom}
-          className="flex flex-col sm:flex-row gap-2"
-        >
-          <input
-            type="text"
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            maxLength={80}
-            placeholder="Yeni liste adı (örn. Gece Sürüşü)"
-            className="flex-1 bg-[#1e1e1e] text-white text-sm px-4 py-2.5 rounded-xl border border-white/10 focus:border-red-500 focus:outline-none placeholder:text-neutral-500"
-          />
+        <form onSubmit={handleCreateCustom} className="space-y-2">
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              maxLength={80}
+              placeholder="Yeni liste adı (örn. Gece Sürüşü)"
+              className="flex-1 bg-[#16161C] text-[#F5F4F0] text-sm px-4 py-2.5 rounded-xl border border-white/10 focus:border-rose-500 focus:outline-none placeholder:text-neutral-500"
+            />
+            <button
+              type="submit"
+              disabled={isCreating || !newName.trim()}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#F5F4F0] text-[#060608] hover:bg-neutral-200 disabled:opacity-40 text-xs font-semibold cursor-pointer shrink-0 btn-tactile"
+            >
+              {isCreating ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Plus className="w-4 h-4" />
+              )}
+              <span>Liste Oluştur</span>
+            </button>
+          </div>
           <input
             type="text"
             value={newDesc}
             onChange={(e) => setNewDesc(e.target.value)}
             maxLength={200}
             placeholder="Açıklama (isteğe bağlı)"
-            className="sm:w-56 bg-[#1e1e1e] text-white text-sm px-4 py-2.5 rounded-xl border border-white/10 focus:border-red-500 focus:outline-none placeholder:text-neutral-500"
+            className="w-full bg-[#16161C] text-[#F5F4F0] text-xs px-4 py-2 rounded-xl border border-white/[0.07] focus:border-rose-500 focus:outline-none placeholder:text-neutral-500"
           />
-          <button
-            type="submit"
-            disabled={isCreating || !newName.trim()}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-white text-black hover:bg-neutral-200 disabled:opacity-40 text-xs font-semibold transition-all cursor-pointer shrink-0"
-          >
-            {isCreating ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <Plus className="w-4 h-4" />
-            )}
-            <span>Liste Oluştur</span>
-          </button>
         </form>
 
         {createError && (
-          <p className="text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-xl px-3 py-2">
+          <p className="text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded-xl px-3 py-2">
             {createError}
           </p>
         )}
 
         {customPlaylists.length === 0 ? (
-          <div className="py-8 text-center text-sm text-neutral-500 border border-dashed border-white/10 rounded-2xl">
-            Henüz özel çalma listen yok. Yukarıdan oluşturabilir veya aşağıdaki
-            bir YouTube listesini düzenlenebilir olarak kopyalayabilirsin.
+          <div className="py-8 text-center text-sm text-neutral-500 border border-dashed border-white/10 rounded-2xl px-4">
+            Henüz özel çalma listen yok. Yukarıdan oluşturabilir veya sağdaki
+            YouTube listelerinden birini düzenlenebilir olarak kopyalayabilirsin.
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="space-y-2.5">
             {customPlaylists.map((pl) => (
               <div
                 key={pl.id}
-                className="flex items-center gap-3 p-3 rounded-2xl bg-white/[0.03] hover:bg-white/[0.07] border border-white/5 transition-colors group"
+                className="flex items-center gap-3.5 p-3 rounded-2xl bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.06] hover:border-white/[0.14] card-lift group"
               >
                 <button
                   onClick={() => onOpenCustomPlaylist(pl.id)}
-                  className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+                  className="flex items-center gap-3.5 min-w-0 flex-1 text-left cursor-pointer"
                 >
-                  <div className="w-12 h-12 rounded-xl overflow-hidden bg-neutral-800 shrink-0">
+                  <div className="w-14 h-14 rounded-xl overflow-hidden bg-[#16161C] shrink-0 border border-white/10">
                     {pl.tracks.length >= 4 ? (
-                      <div className="grid grid-cols-2 grid-rows-2 w-full h-full">
+                      <div className="grid grid-cols-2 grid-rows-2 w-full h-full group-hover:scale-105 transition-transform duration-300">
                         {pl.tracks.slice(0, 4).map((t, i) => (
                           <img
                             key={`${t.id}-${i}`}
@@ -174,7 +174,7 @@ export function SavedPlaylists({
                       <img
                         src={pl.thumbnail}
                         alt={pl.name}
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center text-neutral-600">
@@ -183,23 +183,32 @@ export function SavedPlaylists({
                     )}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold text-white truncate group-hover:text-red-400 transition-colors">
+                    <p className="text-sm sm:text-[15px] font-semibold text-[#F5F4F0] leading-snug line-clamp-2 group-hover:text-rose-400 transition-colors">
                       {pl.name}
                     </p>
                     <p className="text-xs text-neutral-400 truncate mt-0.5">
                       {pl.tracks.length} şarkı
-                      {pl.description ? ` • ${pl.description}` : ""}
+                      {pl.description ? ` · ${pl.description}` : ""}
                     </p>
                   </div>
                 </button>
 
-                <button
-                  onClick={() => onDeleteCustomPlaylist(pl.id)}
-                  className="p-2 rounded-lg text-neutral-500 hover:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer"
-                  title="Listeyi Sil"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    onClick={() => onOpenCustomPlaylist(pl.id)}
+                    className="p-2 rounded-xl text-neutral-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                    title="Listeyi Aç"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                  <button
+                    onClick={() => onDeleteCustomPlaylist(pl.id)}
+                    className="p-2 rounded-xl text-neutral-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer btn-tactile"
+                    title="Listeyi Sil"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
             ))}
           </div>
@@ -207,19 +216,15 @@ export function SavedPlaylists({
       </div>
 
       {/* Saved External YouTube Playlists */}
-      <div className="bg-[#121212] border border-white/5 rounded-3xl p-5 sm:p-6 shadow-xl space-y-5">
+      <div className="bg-[#0E0E12] border border-white/[0.08] rounded-3xl p-5 sm:p-6 shadow-xl space-y-5">
         <div>
-          <h2 className="text-lg font-bold text-white flex items-center gap-2">
-            <ListMusic className="w-5 h-5 text-red-500" />
+          <h2 className="font-display text-lg font-bold text-[#F5F4F0] flex items-center gap-2">
+            <ListMusic className="w-5 h-5 text-rose-500" />
             YouTube Linkinden Kaydedilen Listeler
           </h2>
           <p className="text-xs text-neutral-400 mt-1">
             YouTube veya YouTube Music çalma listesi linkini yapıştırıp kaydet.
-            Üzerindeki{" "}
-            <span className="text-neutral-200 font-medium">
-              Düzenlenebilir Kopya
-            </span>{" "}
-            butonuyla tüm şarkılarını kendi özel listene aktarabilirsin.
+            Kopyala butonuyla şarkıları kendi özel listene aktarabilirsin.
           </p>
         </div>
 
@@ -229,12 +234,12 @@ export function SavedPlaylists({
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder="https://music.youtube.com/playlist?list=PL..."
-            className="flex-1 bg-[#1e1e1e] text-white text-sm px-4 py-2.5 rounded-xl border border-white/10 focus:border-red-500 focus:outline-none placeholder:text-neutral-500"
+            className="flex-1 bg-[#16161C] text-[#F5F4F0] text-sm px-4 py-2.5 rounded-xl border border-white/10 focus:border-rose-500 focus:outline-none placeholder:text-neutral-500"
           />
           <button
             type="submit"
             disabled={isSaving || !input.trim()}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-40 text-white text-xs font-semibold transition-all cursor-pointer shrink-0"
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white text-xs font-semibold cursor-pointer shrink-0 btn-tactile"
           >
             {isSaving ? (
               <Loader2 className="w-4 h-4 animate-spin" />
@@ -246,7 +251,7 @@ export function SavedPlaylists({
         </form>
 
         {errorMsg && (
-          <p className="text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-xl px-3 py-2">
+          <p className="text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded-xl px-3 py-2">
             {errorMsg}
           </p>
         )}
@@ -256,22 +261,22 @@ export function SavedPlaylists({
             Henüz linkten kaydedilmiş çalma listesi yok.
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="space-y-2.5">
             {playlists.map((pl) => (
               <div
                 key={pl.id}
-                className="flex items-center gap-3 p-3 rounded-2xl bg-white/[0.03] hover:bg-white/[0.07] border border-white/5 transition-colors group"
+                className="flex items-center gap-3.5 p-3 rounded-2xl bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.06] hover:border-white/[0.14] card-lift group"
               >
                 <button
                   onClick={() => onOpenPlaylist(pl.id)}
-                  className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+                  className="flex items-center gap-3.5 min-w-0 flex-1 text-left cursor-pointer"
                 >
-                  <div className="w-12 h-12 rounded-xl overflow-hidden bg-neutral-800 shrink-0">
+                  <div className="w-14 h-14 rounded-xl overflow-hidden bg-[#16161C] shrink-0 border border-white/10">
                     {pl.thumbnail ? (
                       <img
                         src={pl.thumbnail}
                         alt={pl.title}
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center text-neutral-600">
@@ -280,53 +285,55 @@ export function SavedPlaylists({
                     )}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold text-white truncate group-hover:text-red-400 transition-colors">
+                    <p className="text-sm sm:text-[15px] font-semibold text-[#F5F4F0] leading-snug line-clamp-2 group-hover:text-rose-400 transition-colors">
                       {pl.title}
                     </p>
                     <p className="text-xs text-neutral-400 truncate mt-0.5">
                       {[pl.author, `${pl.trackCount} şarkı`]
                         .filter(Boolean)
-                        .join(" • ")}
+                        .join(" · ")}
                     </p>
                   </div>
                 </button>
 
-                <button
-                  onClick={async () => {
-                    setCloningId(pl.id);
-                    await onCloneSavedPlaylist(pl);
-                    setCloningId(null);
-                  }}
-                  disabled={cloningId === pl.id}
-                  className="p-2 rounded-lg text-neutral-400 hover:text-amber-300 hover:bg-amber-500/10 transition-colors cursor-pointer"
-                  title="Düzenlenebilir Özel Listeye Kopyala"
-                >
-                  {cloningId === pl.id ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <CopyPlus className="w-4 h-4" />
-                  )}
-                </button>
-
-                {pl.url && (
-                  <a
-                    href={pl.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="p-2 rounded-lg text-neutral-500 hover:text-white hover:bg-white/10 transition-colors"
-                    title="YouTube'da Aç"
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    onClick={async () => {
+                      setCloningId(pl.id);
+                      await onCloneSavedPlaylist(pl);
+                      setCloningId(null);
+                    }}
+                    disabled={cloningId === pl.id}
+                    className="p-2 rounded-xl text-neutral-400 hover:text-amber-300 hover:bg-amber-500/10 transition-colors cursor-pointer btn-tactile"
+                    title="Düzenlenebilir Özel Listeye Kopyala"
                   >
-                    <ExternalLink className="w-4 h-4" />
-                  </a>
-                )}
+                    {cloningId === pl.id ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <CopyPlus className="w-4 h-4" />
+                    )}
+                  </button>
 
-                <button
-                  onClick={() => onDeletePlaylist(pl.id)}
-                  className="p-2 rounded-lg text-neutral-500 hover:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer"
-                  title="Listeyi Sil"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                  {pl.url && (
+                    <a
+                      href={pl.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="p-2 rounded-xl text-neutral-500 hover:text-white hover:bg-white/10 transition-colors"
+                      title="YouTube'da Aç"
+                    >
+                      <ExternalLink className="w-4 h-4" />
+                    </a>
+                  )}
+
+                  <button
+                    onClick={() => onDeletePlaylist(pl.id)}
+                    className="p-2 rounded-xl text-neutral-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer btn-tactile"
+                    title="Listeyi Sil"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
             ))}
           </div>

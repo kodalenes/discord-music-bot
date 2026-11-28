@@ -263,7 +263,7 @@ export function CaseOpeningModal({
         if (e.target === e.currentTarget && phase !== "spinning") onClose();
       }}
     >
-      <div className="w-full max-w-4xl bg-gradient-to-b from-[#161922] via-[#101218] to-[#0b0d12] border border-white/15 rounded-3xl shadow-2xl overflow-hidden text-white">
+      <div className="w-full max-w-4xl bg-gradient-to-b from-[#141720] via-[#0E1016] to-[#080A0F] border border-white/12 rounded-3xl shadow-2xl overflow-hidden text-[#F5F4F0] animate-modal-pop">
         {/* Top CS2 Header Bar */}
         <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-white/10 bg-black/30">
           <div className="flex items-center gap-3">

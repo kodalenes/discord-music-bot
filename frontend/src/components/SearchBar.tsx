@@ -20,6 +20,7 @@ import type {
 } from "../types";
 import { formatDuration } from "../utils";
 import { useTrackMenu } from "./TrackContextMenu";
+import { useActionFeedback } from "./ActionFeedback";
 
 type SearchTab = "tracks" | "artists" | "playlists";
 
@@ -53,6 +54,7 @@ export function SearchBar({
   onOpenPlaylist,
 }: SearchBarProps) {
   const { openTrackMenu } = useTrackMenu();
+  const { triggerQueueFly, isTrackCurrent, isPlaying } = useActionFeedback();
   const [query, setQuery] = useState("");
   const [activeTab, setActiveTab] = useState<SearchTab>("tracks");
   const [results, setResults] = useState<BrowseSearchResult>(EMPTY_RESULTS);
@@ -116,7 +118,8 @@ export function SearchBar({
     setIsOpen(false);
   };
 
-  const handleAdd = (item: SearchResult) => {
+  const handleAdd = (item: SearchResult, btnEl: HTMLElement | null) => {
+    triggerQueueFly(btnEl, "queue", item.thumbnail);
     onAddTrack({
       uri: item.uri,
       title: item.title,
@@ -152,7 +155,7 @@ export function SearchBar({
     <div ref={containerRef} className="relative w-full max-w-2xl mx-auto">
       <div className="relative flex items-center">
         <div className="absolute left-4 pointer-events-none text-neutral-400">
-          <Search className="w-5 h-5" />
+          <Search className="w-4 h-4 sm:w-5 sm:h-5" />
         </div>
         <input
           type="text"
@@ -166,12 +169,12 @@ export function SearchBar({
             }
           }}
           placeholder="Şarkı, sanatçı veya çalma listesi ara..."
-          className="w-full bg-[#1e1e1e]/90 hover:bg-[#252525] focus:bg-[#252525] text-white text-sm sm:text-base pl-12 pr-11 py-3 rounded-full border border-white/5 focus:border-white/20 focus:outline-none transition-all shadow-lg placeholder:text-neutral-500"
+          className="w-full bg-[#121218]/90 hover:bg-[#181820] focus:bg-[#1A1A24] text-[#F5F4F0] text-sm pl-11 pr-10 py-2.5 sm:py-3 rounded-full border border-white/[0.08] focus:border-white/25 focus:outline-none transition-all shadow-lg placeholder:text-neutral-500"
         />
         {query ? (
           <button
             onClick={handleClear}
-            className="absolute right-3.5 p-1 rounded-full text-neutral-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+            className="absolute right-3 p-1 rounded-full text-neutral-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
             title="Temizle"
           >
             <X className="w-4 h-4" />
@@ -180,14 +183,14 @@ export function SearchBar({
       </div>
 
       {isOpen && (
-        <div className="absolute top-full left-0 right-0 mt-2 bg-[#121212] border border-white/10 rounded-2xl shadow-2xl overflow-hidden z-40">
+        <div className="absolute top-full left-0 right-0 mt-2 bg-[#0E0E13]/98 backdrop-blur-2xl border border-white/12 rounded-2xl shadow-[0_24px_70px_rgba(0,0,0,0.85)] overflow-hidden z-40 animate-modal-pop">
           {/* Tabs */}
-          <div className="flex items-center gap-1 px-3 pt-2.5 pb-2 border-b border-white/10 bg-[#161616]">
+          <div className="flex items-center gap-1 px-3 pt-2.5 pb-2 border-b border-white/[0.08] bg-white/[0.02]">
             <button
               onClick={() => setActiveTab("tracks")}
               className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
                 activeTab === "tracks"
-                  ? "bg-white text-black"
+                  ? "bg-[#F5F4F0] text-[#060608]"
                   : "text-neutral-400 hover:text-white hover:bg-white/10"
               }`}
             >
@@ -197,7 +200,7 @@ export function SearchBar({
               onClick={() => setActiveTab("artists")}
               className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
                 activeTab === "artists"
-                  ? "bg-white text-black"
+                  ? "bg-[#F5F4F0] text-[#060608]"
                   : "text-neutral-400 hover:text-white hover:bg-white/10"
               }`}
             >
@@ -207,7 +210,7 @@ export function SearchBar({
               onClick={() => setActiveTab("playlists")}
               className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
                 activeTab === "playlists"
-                  ? "bg-white text-black"
+                  ? "bg-[#F5F4F0] text-[#060608]"
                   : "text-neutral-400 hover:text-white hover:bg-white/10"
               }`}
             >
@@ -218,37 +221,43 @@ export function SearchBar({
           <div className="max-h-[420px] overflow-y-auto">
             {isLoading ? (
               <div className="flex items-center justify-center py-10 text-neutral-400 gap-2 text-sm">
-                <Loader2 className="w-5 h-5 animate-spin text-red-500" />
-                <span>YouTube Music'te aranıyor...</span>
+                <Loader2 className="w-5 h-5 animate-spin text-rose-500" />
+                <span>YouTube Music&apos;te aranıyor...</span>
               </div>
             ) : activeTab === "tracks" ? (
               results.tracks.length === 0 ? (
                 <div className="py-8 text-center text-sm text-neutral-500">
-                  "{query}" için şarkı bulunamadı
+                  &quot;{query}&quot; için şarkı bulunamadı
                 </div>
               ) : (
-                <div className="py-1.5 divide-y divide-white/5">
+                <div className="py-1.5 divide-y divide-white/[0.05]">
                   {results.tracks.map((item) => {
                     const isAdded = addedIds.has(item.id);
+                    const isCurrent = isTrackCurrent(item);
                     return (
                       <div
                         key={item.id}
                         onContextMenu={(e) => openTrackMenu(e, item)}
-                        className="flex items-center gap-3 px-4 py-2.5 hover:bg-white/5 transition-colors group"
+                        className={`flex items-center gap-3 px-4 py-2.5 transition-colors group track-row-live ${
+                          isCurrent
+                            ? "bg-rose-500/[0.1] border-l-2 border-rose-500"
+                            : "hover:bg-white/[0.05]"
+                        }`}
                       >
                         <button
-                          onClick={() => {
+                          onClick={(e) => {
+                            triggerQueueFly(e.currentTarget, "playNow", item.thumbnail);
                             onPlayNow(item.uri);
                             setIsOpen(false);
                           }}
-                          className="relative w-11 h-11 rounded-lg overflow-hidden bg-neutral-800 shrink-0 shadow cursor-pointer group/thumb"
+                          className="relative w-11 h-11 rounded-lg overflow-hidden bg-[#16161C] shrink-0 shadow cursor-pointer group/thumb btn-tactile"
                           title="Şimdi Çal"
                         >
                           {item.thumbnail ? (
                             <img
                               src={item.thumbnail}
                               alt={item.title}
-                              className="w-full h-full object-cover"
+                              className="w-full h-full object-cover group-hover/thumb:scale-105 transition-transform duration-300"
                               loading="lazy"
                             />
                           ) : (
@@ -256,31 +265,59 @@ export function SearchBar({
                               <Search className="w-4 h-4" />
                             </div>
                           )}
-                          <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 group-hover/thumb:opacity-100 flex items-center justify-center transition-opacity">
-                            <Play className="w-4 h-4 text-white fill-current" />
-                          </div>
+                          {isCurrent && isPlaying ? (
+                            <div className="absolute inset-0 bg-black/50 flex items-end justify-center pb-1.5 gap-[2px]">
+                              <span className="w-[3px] h-3.5 bg-rose-400 rounded-full eq-bar" />
+                              <span
+                                className="w-[3px] h-4.5 bg-white rounded-full eq-bar"
+                                style={{ animationDelay: "-0.2s" }}
+                              />
+                              <span
+                                className="w-[3px] h-3 bg-rose-400 rounded-full eq-bar"
+                                style={{ animationDelay: "-0.4s" }}
+                              />
+                            </div>
+                          ) : (
+                            <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 group-hover/thumb:opacity-100 flex items-center justify-center transition-opacity">
+                              <Play className="w-4 h-4 text-white fill-current" />
+                            </div>
+                          )}
                         </button>
 
                         <div className="min-w-0 flex-1">
-                          <p className="text-sm font-medium text-white truncate group-hover:text-red-400 transition-colors">
-                            {item.title}
-                          </p>
+                          <div className="flex items-center gap-1.5">
+                            <p
+                              className={`text-sm font-medium truncate transition-colors ${
+                                isCurrent
+                                  ? "text-rose-300"
+                                  : "text-[#F5F4F0] group-hover:text-rose-400"
+                              }`}
+                            >
+                              {item.title}
+                            </p>
+                            {isCurrent && (
+                              <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/30 shrink-0">
+                                Çalıyor
+                              </span>
+                            )}
+                          </div>
                           <p className="text-xs text-neutral-400 truncate mt-0.5">
                             {item.artist}
                           </p>
                         </div>
 
-                        <div className="hidden sm:flex items-center gap-1 text-xs text-neutral-500 shrink-0 mr-1">
+                        <div className="hidden sm:flex items-center gap-1 text-xs font-mono text-neutral-500 shrink-0 mr-1 tabular-nums">
                           <Clock className="w-3.5 h-3.5" />
                           <span>{formatDuration(item.duration)}</span>
                         </div>
 
                         <button
-                          onClick={() => {
+                          onClick={(e) => {
+                            triggerQueueFly(e.currentTarget, "playNow", item.thumbnail);
                             onPlayNow(item.uri);
                             setIsOpen(false);
                           }}
-                          className="shrink-0 p-2 rounded-full bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white transition-all cursor-pointer"
+                          className="shrink-0 p-2 rounded-full bg-rose-600/20 hover:bg-rose-600 text-rose-400 hover:text-white cursor-pointer btn-tactile"
                           title="Şimdi Çal"
                         >
                           <Play className="w-3.5 h-3.5 fill-current" />
@@ -288,11 +325,12 @@ export function SearchBar({
 
                         {onPlayNext && (
                           <button
-                            onClick={() => {
+                            onClick={(e) => {
+                              triggerQueueFly(e.currentTarget, "playNext", item.thumbnail);
                               onPlayNext(item.uri);
                               setIsOpen(false);
                             }}
-                            className="shrink-0 p-2 rounded-full bg-white/5 hover:bg-white/20 text-neutral-300 hover:text-white transition-all cursor-pointer"
+                            className="shrink-0 p-2 rounded-full bg-white/[0.06] hover:bg-white/20 text-neutral-300 hover:text-white cursor-pointer btn-tactile"
                             title="Sıradaki Olarak Çal"
                           >
                             <ListPlus className="w-3.5 h-3.5" />
@@ -300,12 +338,12 @@ export function SearchBar({
                         )}
 
                         <button
-                          onClick={() => handleAdd(item)}
+                          onClick={(e) => handleAdd(item, e.currentTarget)}
                           disabled={isAdded}
-                          className={`shrink-0 flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                          className={`shrink-0 flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer btn-tactile ${
                             isAdded
-                              ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"
-                              : "bg-white/10 hover:bg-white text-white hover:text-black active:scale-95"
+                              ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 animate-btn-pop"
+                              : "bg-white/10 hover:bg-[#F5F4F0] text-white hover:text-[#060608]"
                           }`}
                           title="Kuyruğa Ekle"
                         >
@@ -329,17 +367,17 @@ export function SearchBar({
             ) : activeTab === "artists" ? (
               results.artists.length === 0 ? (
                 <div className="py-8 text-center text-sm text-neutral-500">
-                  "{query}" için sanatçı bulunamadı
+                  &quot;{query}&quot; için sanatçı bulunamadı
                 </div>
               ) : (
-                <div className="py-1.5 divide-y divide-white/5">
+                <div className="py-1.5 divide-y divide-white/[0.05]">
                   {results.artists.map((artist) => (
                     <button
                       key={artist.id}
                       onClick={() => handleArtistClick(artist)}
-                      className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-white/5 transition-colors text-left cursor-pointer group"
+                      className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-white/[0.05] transition-colors text-left cursor-pointer group"
                     >
-                      <div className="w-11 h-11 rounded-full overflow-hidden bg-neutral-800 shrink-0 shadow">
+                      <div className="w-11 h-11 rounded-full overflow-hidden bg-[#16161C] shrink-0 shadow">
                         {artist.thumbnail ? (
                           <img
                             src={artist.thumbnail}
@@ -354,7 +392,7 @@ export function SearchBar({
                         )}
                       </div>
                       <div className="min-w-0 flex-1">
-                        <p className="text-sm font-semibold text-white truncate group-hover:text-red-400 transition-colors">
+                        <p className="text-sm font-semibold text-[#F5F4F0] truncate group-hover:text-rose-400 transition-colors">
                           {artist.name}
                         </p>
                         <p className="text-xs text-neutral-400 truncate mt-0.5">
@@ -368,17 +406,17 @@ export function SearchBar({
               )
             ) : results.playlists.length === 0 ? (
               <div className="py-8 text-center text-sm text-neutral-500">
-                "{query}" için çalma listesi bulunamadı
+                &quot;{query}&quot; için çalma listesi bulunamadı
               </div>
             ) : (
-              <div className="py-1.5 divide-y divide-white/5">
+              <div className="py-1.5 divide-y divide-white/[0.05]">
                 {results.playlists.map((pl) => (
                   <button
                     key={pl.id}
                     onClick={() => handlePlaylistClick(pl)}
-                    className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-white/5 transition-colors text-left cursor-pointer group"
+                    className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-white/[0.05] transition-colors text-left cursor-pointer group"
                   >
-                    <div className="w-11 h-11 rounded-lg overflow-hidden bg-neutral-800 shrink-0 shadow">
+                    <div className="w-11 h-11 rounded-lg overflow-hidden bg-[#16161C] shrink-0 shadow">
                       {pl.thumbnail ? (
                         <img
                           src={pl.thumbnail}
@@ -393,11 +431,11 @@ export function SearchBar({
                       )}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm font-semibold text-white truncate group-hover:text-red-400 transition-colors">
+                      <p className="text-sm font-semibold text-[#F5F4F0] truncate group-hover:text-rose-400 transition-colors">
                         {pl.title}
                       </p>
                       <p className="text-xs text-neutral-400 truncate mt-0.5">
-                        {[pl.author, pl.itemCount].filter(Boolean).join(" • ")}
+                        {[pl.author, pl.itemCount].filter(Boolean).join(" · ")}
                       </p>
                     </div>
                     <ChevronRight className="w-4 h-4 text-neutral-500 group-hover:text-white shrink-0" />

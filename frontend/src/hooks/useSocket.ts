@@ -188,7 +188,7 @@ export function useSocket(pin: string | null, nickname: string) {
     };
   }, [pin, nickname]);
 
-  // Position ticker when playing
+  // Smooth 250ms position ticker scaled by playback speed (for crisp lyric sync)
   useEffect(() => {
     if (positionTimerRef.current !== null) {
       clearInterval(positionTimerRef.current);
@@ -196,16 +196,17 @@ export function useSocket(pin: string | null, nickname: string) {
     }
 
     if (playerState.isPlaying && playerState.currentTrack) {
+      const speed = playerState.audioSettings?.speed ?? 1.0;
       positionTimerRef.current = window.setInterval(() => {
         setPlayerState((prev) => {
           if (!prev.isPlaying || !prev.currentTrack) return prev;
-          const nextPos = prev.position + 1;
+          const nextPos = prev.position + 0.25 * speed;
           if (nextPos >= prev.currentTrack.duration) {
             return { ...prev, position: prev.currentTrack.duration };
           }
           return { ...prev, position: nextPos };
         });
-      }, 1000);
+      }, 250);
     }
 
     return () => {
@@ -213,7 +214,11 @@ export function useSocket(pin: string | null, nickname: string) {
         clearInterval(positionTimerRef.current);
       }
     };
-  }, [playerState.isPlaying, playerState.currentTrack]);
+  }, [
+    playerState.isPlaying,
+    playerState.currentTrack,
+    playerState.audioSettings?.speed,
+  ]);
 
   const search = useCallback((query: string): Promise<SearchResult[]> => {
     return new Promise((resolve) => {
@@ -549,6 +554,7 @@ export function useSocket(pin: string | null, nickname: string) {
       uri?: string;
       title: string;
       artist: string;
+      duration?: number;
     }): Promise<LyricsResult | null> => {
       return new Promise((resolve) => {
         socket.emit("track:lyrics", payload, (result) => {

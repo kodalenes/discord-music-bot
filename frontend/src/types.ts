@@ -12,6 +12,8 @@ export type LoopMode = "off" | "track" | "queue";
 
 export type AudioFilterPreset =
   | "off"
+  | "studio"
+  | "vocal"
   | "bassboost"
   | "subbass"
   | "nightcore"
@@ -323,7 +325,7 @@ export interface ClientToServerEvents {
     callback?: (ack: ActionAck) => void
   ) => void;
   "track:lyrics": (
-    payload: { uri?: string; title: string; artist: string },
+    payload: { uri?: string; title: string; artist: string; duration?: number },
     callback: (result: LyricsResult | null) => void
   ) => void;
   "stats:get": (callback: (stats: ListeningStats) => void) => void;

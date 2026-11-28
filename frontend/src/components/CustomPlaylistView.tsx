@@ -24,6 +24,7 @@ import type {
 } from "../types";
 import { formatDuration } from "../utils";
 import { useTrackMenu } from "./TrackContextMenu";
+import { useActionFeedback } from "./ActionFeedback";
 
 interface CustomPlaylistViewProps {
   playlist: CustomPlaylist | null;
@@ -74,6 +75,7 @@ export function CustomPlaylistView({
   onBrowseSearch,
 }: CustomPlaylistViewProps) {
   const { openTrackMenu } = useTrackMenu();
+  const { triggerQueueFly, isTrackCurrent, isPlaying } = useActionFeedback();
   const [isEditing, setIsEditing] = useState(false);
   const [editName, setEditName] = useState("");
   const [editDesc, setEditDesc] = useState("");
@@ -144,8 +146,8 @@ export function CustomPlaylistView({
   };
 
   return (
-    <div className="bg-[#121212] border border-white/5 rounded-3xl overflow-hidden flex flex-col shadow-xl">
-      <div className="relative p-6 bg-gradient-to-b from-red-950/30 via-neutral-900/50 to-[#121212] border-b border-white/5">
+    <div className="bg-[#0E0E12] border border-white/[0.08] rounded-3xl overflow-hidden flex flex-col shadow-xl">
+      <div className="relative p-6 bg-gradient-to-b from-rose-950/30 via-[#121218]/60 to-[#0E0E12] border-b border-white/[0.07]">
         <div className="flex items-center justify-between gap-2 mb-4">
           <button
             onClick={onBack}
@@ -361,13 +363,25 @@ export function CustomPlaylistView({
                     <div
                       key={item.id}
                       onContextMenu={(e) => openTrackMenu(e, item)}
-                      className="flex items-center gap-3 px-3 py-2 hover:bg-white/5"
+                      className="flex items-center gap-3 px-3 py-2 hover:bg-white/[0.05] group track-row-live"
                     >
-                      <img
-                        src={item.thumbnail}
-                        alt={item.title}
-                        className="w-9 h-9 rounded-lg object-cover bg-neutral-800 shrink-0"
-                      />
+                      <button
+                        onClick={(e) => {
+                          triggerQueueFly(e.currentTarget, "playNow", item.thumbnail);
+                          onPlayNow(item.uri);
+                        }}
+                        className="relative w-9 h-9 rounded-lg overflow-hidden bg-[#16161C] shrink-0 cursor-pointer group/thumb btn-tactile"
+                        title="Hemen Çal"
+                      >
+                        <img
+                          src={item.thumbnail}
+                          alt={item.title}
+                          className="w-full h-full object-cover group-hover/thumb:scale-105 transition-transform duration-300"
+                        />
+                        <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 group-hover/thumb:opacity-100 flex items-center justify-center transition-opacity">
+                          <Play className="w-3.5 h-3.5 text-white fill-current" />
+                        </div>
+                      </button>
                       <div className="min-w-0 flex-1">
                         <p className="text-xs font-medium text-white truncate">
                           {item.title}
@@ -427,8 +441,10 @@ export function CustomPlaylistView({
             </p>
           </div>
         ) : (
-          <div className="divide-y divide-white/5 rounded-2xl bg-white/[0.02] border border-white/5 overflow-hidden">
-            {playlist.tracks.map((track, idx) => (
+          <div className="divide-y divide-white/[0.05] rounded-2xl bg-white/[0.02] border border-white/[0.06] overflow-hidden">
+            {playlist.tracks.map((track, idx) => {
+              const isCurrent = isTrackCurrent(track);
+              return (
               <div
                 key={track.id}
                 onContextMenu={(e) =>
@@ -437,38 +453,69 @@ export function CustomPlaylistView({
                     customPlaylistTrackId: track.id,
                   })
                 }
-                className="flex items-center gap-3 px-3.5 py-2.5 hover:bg-white/5 transition-colors group"
+                className={`flex items-center gap-3 px-3.5 py-2.5 transition-colors group track-row-live ${
+                  isCurrent
+                    ? "bg-rose-500/[0.1] border-l-2 border-rose-500"
+                    : "hover:bg-white/[0.05]"
+                }`}
               >
                 <span className="w-5 text-center text-xs text-neutral-500 font-mono">
                   {idx + 1}
                 </span>
 
                 <button
-                  onClick={() => onPlayNow(track.uri)}
-                  className="relative w-10 h-10 rounded-lg overflow-hidden bg-neutral-800 shrink-0 cursor-pointer group/thumb"
+                  onClick={(e) => {
+                    triggerQueueFly(e.currentTarget, "playNow", track.thumbnail);
+                    onPlayNow(track.uri);
+                  }}
+                  className="relative w-10 h-10 rounded-lg overflow-hidden bg-[#16161C] shrink-0 cursor-pointer group/thumb btn-tactile"
                   title="Hemen Çal"
                 >
                   {track.thumbnail && (
                     <img
                       src={track.thumbnail}
                       alt={track.title}
-                      className="w-full h-full object-cover"
+                      className="w-full h-full object-cover group-hover/thumb:scale-105 transition-transform duration-300"
                       loading="lazy"
                     />
                   )}
-                  <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 group-hover/thumb:opacity-100 flex items-center justify-center transition-opacity">
-                    <Play className="w-4 h-4 text-white fill-current" />
-                  </div>
+                  {isCurrent && isPlaying ? (
+                    <div className="absolute inset-0 bg-black/45 flex items-end justify-center pb-1.5 gap-[2px]">
+                      <span className="w-[2px] h-3 bg-rose-400 rounded-full eq-bar" />
+                      <span className="w-[2px] h-4 bg-white rounded-full eq-bar" style={{ animationDelay: "-0.2s" }} />
+                      <span className="w-[2px] h-2.5 bg-rose-400 rounded-full eq-bar" style={{ animationDelay: "-0.4s" }} />
+                    </div>
+                  ) : (
+                    <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 group-hover/thumb:opacity-100 flex items-center justify-center transition-opacity">
+                      <Play className="w-4 h-4 text-white fill-current" />
+                    </div>
+                  )}
                 </button>
 
                 <button
-                  onClick={() => onPlayNow(track.uri)}
+                  onClick={(e) => {
+                    triggerQueueFly(e.currentTarget, "playNow", track.thumbnail);
+                    onPlayNow(track.uri);
+                  }}
                   className="min-w-0 flex-1 text-left cursor-pointer"
                   title="Hemen Çal"
                 >
-                  <p className="text-sm font-medium text-white truncate group-hover:text-red-400 transition-colors">
-                    {track.title}
-                  </p>
+                  <div className="flex items-center gap-1.5">
+                    <p
+                      className={`text-sm font-medium truncate transition-colors ${
+                        isCurrent
+                          ? "text-rose-300"
+                          : "text-[#F5F4F0] group-hover:text-rose-400"
+                      }`}
+                    >
+                      {track.title}
+                    </p>
+                    {isCurrent && (
+                      <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/30 shrink-0">
+                        Çalıyor
+                      </span>
+                    )}
+                  </div>
                   <p className="text-xs text-neutral-400 truncate mt-0.5">
                     {track.artist}
                   </p>
@@ -501,29 +548,36 @@ export function CustomPlaylistView({
                     <ChevronDown className="w-3.5 h-3.5" />
                   </button>
                   <button
-                    onClick={() => onPlayNext(track.uri)}
-                    className="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                    onClick={(e) => {
+                      triggerQueueFly(e.currentTarget, "playNext", track.thumbnail);
+                      onPlayNext(track.uri);
+                    }}
+                    className="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-white/10 cursor-pointer btn-tactile"
                     title="Sıradaki Olarak Çal"
                   >
                     <ListPlus className="w-3.5 h-3.5" />
                   </button>
                   <button
-                    onClick={() => onAddTrack(track.uri)}
-                    className="p-1.5 rounded-lg text-neutral-400 hover:text-black hover:bg-white cursor-pointer"
+                    onClick={(e) => {
+                      triggerQueueFly(e.currentTarget, "queue", track.thumbnail);
+                      onAddTrack(track.uri);
+                    }}
+                    className="p-1.5 rounded-lg text-neutral-400 hover:text-black hover:bg-white cursor-pointer btn-tactile"
                     title="Kuyruğa Ekle"
                   >
                     <Plus className="w-3.5 h-3.5" />
                   </button>
                   <button
                     onClick={() => onRemoveTrack(playlist.id, track.id)}
-                    className="p-1.5 rounded-lg text-neutral-500 hover:text-red-400 hover:bg-red-500/10 cursor-pointer"
+                    className="p-1.5 rounded-lg text-neutral-500 hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer btn-tactile"
                     title="Listeden Çıkar"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

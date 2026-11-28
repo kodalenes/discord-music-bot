@@ -12,6 +12,7 @@ import {
 import type { DislikedTrack, LikedTrack } from "../types";
 import { formatDuration } from "../utils";
 import { useTrackMenu } from "./TrackContextMenu";
+import { useActionFeedback } from "./ActionFeedback";
 
 interface LikedTracksViewProps {
   tracks: LikedTrack[];
@@ -35,23 +36,24 @@ export function LikedTracksView({
   onToggleDislike,
 }: LikedTracksViewProps) {
   const { openTrackMenu } = useTrackMenu();
+  const { triggerQueueFly, isTrackCurrent, isPlaying } = useActionFeedback();
   const [showDisliked, setShowDisliked] = useState(false);
   const validUris = tracks.map((t) => t.uri).filter(Boolean);
 
   return (
-    <div className="w-full max-w-4xl mx-auto space-y-5">
-      <div className="bg-[#121212] border border-white/10 rounded-3xl p-5 sm:p-6 shadow-xl">
+    <div className="space-y-5">
+      <div className="bg-[#0E0E12] border border-white/[0.08] rounded-3xl p-5 sm:p-6 shadow-xl">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
           <div className="flex items-center gap-3">
             <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-rose-500 to-red-600 flex items-center justify-center shadow-lg">
               <Heart className="w-5 h-5 text-white fill-current" />
             </div>
             <div>
-              <h1 className="text-lg font-bold text-white">
+              <h1 className="font-display text-lg font-bold text-[#F5F4F0]">
                 Beğenilen Şarkılar
               </h1>
               <p className="text-xs text-neutral-400">
-                {tracks.length} şarkı • Kalıcı olarak kaydedilir
+                {tracks.length} şarkı · Kalıcı olarak kaydedilir
               </p>
             </div>
           </div>
@@ -78,46 +80,70 @@ export function LikedTracksView({
             </p>
           </div>
         ) : (
-          <div className="divide-y divide-white/5">
-            {tracks.map((track) => (
+          <div className="divide-y divide-white/[0.05]">
+            {tracks.map((track) => {
+              const isCurrent = isTrackCurrent(track);
+              return (
               <div
                 key={track.id}
                 onContextMenu={(e) => openTrackMenu(e, track)}
-                className="flex items-center gap-3 py-2.5 px-2 -mx-2 rounded-xl hover:bg-white/[0.03] transition-colors group"
+                className={`flex items-center gap-3 py-2.5 px-2 -mx-2 rounded-xl transition-colors group track-row-live ${
+                  isCurrent
+                    ? "bg-rose-500/[0.1] border-l-2 border-rose-500"
+                    : "hover:bg-white/[0.04]"
+                }`}
               >
                 <button
-                  onClick={() => track.uri && onPlayNow(track.uri)}
-                  className="relative w-11 h-11 rounded-lg overflow-hidden bg-neutral-900 shrink-0 border border-white/5 cursor-pointer"
+                  onClick={(e) => {
+                    if (track.uri) {
+                      triggerQueueFly(e.currentTarget, "playNow", track.thumbnail);
+                      onPlayNow(track.uri);
+                    }
+                  }}
+                  className="relative w-11 h-11 rounded-lg overflow-hidden bg-[#16161C] shrink-0 border border-white/10 cursor-pointer btn-tactile"
                   title="Hemen Çal"
                 >
                   {track.thumbnail ? (
                     <img
                       src={track.thumbnail}
                       alt={track.title}
-                      className="w-full h-full object-cover"
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center">
                       <Disc3 className="w-4 h-4 text-neutral-600" />
                     </div>
                   )}
-                  <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-                    <Play className="w-4 h-4 text-white fill-current" />
-                  </div>
+                  {isCurrent && isPlaying ? (
+                    <div className="absolute inset-0 bg-black/45 flex items-end justify-center pb-1.5 gap-[2px]">
+                      <span className="w-[3px] h-3.5 bg-rose-400 rounded-full eq-bar" />
+                      <span className="w-[3px] h-4.5 bg-white rounded-full eq-bar" style={{ animationDelay: "-0.2s" }} />
+                      <span className="w-[3px] h-3 bg-rose-400 rounded-full eq-bar" style={{ animationDelay: "-0.4s" }} />
+                    </div>
+                  ) : (
+                    <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                      <Play className="w-4 h-4 text-white fill-current" />
+                    </div>
+                  )}
                 </button>
 
                 <button
-                  onClick={() => track.uri && onPlayNow(track.uri)}
+                  onClick={(e) => {
+                    if (track.uri) {
+                      triggerQueueFly(e.currentTarget, "playNow", track.thumbnail);
+                      onPlayNow(track.uri);
+                    }
+                  }}
                   className="min-w-0 flex-1 text-left cursor-pointer"
                   title="Hemen Çal"
                 >
-                  <p className="text-sm font-medium text-white truncate group-hover:text-red-400 transition-colors">
+                  <p className={`text-sm font-medium truncate transition-colors ${isCurrent ? "text-rose-300" : "text-[#F5F4F0] group-hover:text-rose-400"}`}>
                     {track.title}
                   </p>
                   <p className="text-xs text-neutral-400 truncate">
                     {track.artist}
                     {track.duration > 0
-                      ? ` • ${formatDuration(track.duration)}`
+                      ? ` · ${formatDuration(track.duration)}`
                       : ""}
                   </p>
                 </button>
@@ -126,15 +152,21 @@ export function LikedTracksView({
                   {track.uri && (
                     <>
                       <button
-                        onClick={() => onPlayNext(track.uri)}
-                        className="p-2 rounded-lg bg-white/5 hover:bg-white/15 text-neutral-300 hover:text-white transition-colors cursor-pointer"
+                        onClick={(e) => {
+                          triggerQueueFly(e.currentTarget, "playNext", track.thumbnail);
+                          onPlayNext(track.uri);
+                        }}
+                        className="p-2 rounded-lg bg-white/5 hover:bg-white/15 text-neutral-300 hover:text-white cursor-pointer btn-tactile"
                         title="Sıradaki Olarak Çal"
                       >
                         <ListPlus className="w-4 h-4" />
                       </button>
                       <button
-                        onClick={() => onAddTrack(track.uri)}
-                        className="p-2 rounded-lg bg-white/5 hover:bg-white text-neutral-300 hover:text-black transition-colors cursor-pointer"
+                        onClick={(e) => {
+                          triggerQueueFly(e.currentTarget, "queue", track.thumbnail);
+                          onAddTrack(track.uri);
+                        }}
+                        className="p-2 rounded-lg bg-white/5 hover:bg-white text-neutral-300 hover:text-black cursor-pointer btn-tactile"
                         title="Kuyruğa Ekle"
                       >
                         <Plus className="w-4 h-4" />
@@ -143,14 +175,15 @@ export function LikedTracksView({
                   )}
                   <button
                     onClick={() => onToggleLike(track)}
-                    className="p-2 rounded-lg text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                    className="p-2 rounded-lg text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer btn-tactile"
                     title="Beğenilerden Kaldır"
                   >
                     <Heart className="w-4 h-4 fill-current" />
                   </button>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

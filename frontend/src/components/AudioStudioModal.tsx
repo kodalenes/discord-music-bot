@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { RotateCcw, SlidersHorizontal, Sparkles, X } from "lucide-react";
 import type { AudioFilterPreset, CustomAudioSettings } from "../types";
 
 export const AUDIO_PRESET_LIST: { id: AudioFilterPreset; label: string }[] = [
   { id: "off", label: "Normal" },
+  { id: "studio", label: "Hi-Fi Stüdyo" },
+  { id: "vocal", label: "Vokal Net" },
   { id: "bassboost", label: "Bass Boost" },
   { id: "subbass", label: "Sub-Bass" },
   { id: "nightcore", label: "Nightcore" },
@@ -58,10 +60,12 @@ export function AudioStudioModal({
     audioSettings ?? DEFAULT_SETTINGS
   );
   const debounceRef = useRef<number | null>(null);
+  const latestRef = useRef<CustomAudioSettings>(local);
 
   useEffect(() => {
     if (audioSettings) {
       setLocal(audioSettings);
+      latestRef.current = audioSettings;
     }
   }, [audioSettings]);
 
@@ -74,16 +78,51 @@ export function AudioStudioModal({
     return () => window.removeEventListener("keydown", onKey);
   }, [isOpen, onClose]);
 
+  const eqCurvePaths = useMemo(() => {
+    const w = 480;
+    const h = 76;
+    const padX = 16;
+    const usableW = w - padX * 2;
+    const pts = local.eqBands.map((val, i) => {
+      const x = padX + (i / (local.eqBands.length - 1)) * usableW;
+      // Map [-0.25 .. 0.5] -> [h - 10 .. 10]
+      const norm = (val + 0.25) / 0.75;
+      const y = h - 10 - norm * (h - 20);
+      return { x, y };
+    });
+
+    let line = `M ${pts[0].x} ${pts[0].y}`;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[i];
+      const p1 = pts[i + 1];
+      const cx = (p0.x + p1.x) / 2;
+      line += ` C ${cx} ${p0.y}, ${cx} ${p1.y}, ${p1.x} ${p1.y}`;
+    }
+    const zeroY = h - 10 - (0.25 / 0.75) * (h - 20);
+    const area = `${line} L ${pts[pts.length - 1].x} ${zeroY} L ${pts[0].x} ${zeroY} Z`;
+    return { line, area, zeroY, pts };
+  }, [local.eqBands]);
+
   if (!isOpen) return null;
 
   const scheduleApply = (next: CustomAudioSettings) => {
     setLocal(next);
+    latestRef.current = next;
     if (debounceRef.current !== null) {
       window.clearTimeout(debounceRef.current);
     }
     debounceRef.current = window.setTimeout(() => {
+      debounceRef.current = null;
       onApplySettings(next);
-    }, 110);
+    }, 55);
+  };
+
+  const flushApply = () => {
+    if (debounceRef.current !== null) {
+      window.clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+      onApplySettings(latestRef.current);
+    }
   };
 
   const updateBand = (index: number, value: number) => {
@@ -100,24 +139,24 @@ export function AudioStudioModal({
 
   return (
     <div
-      className="fixed inset-0 z-[80] bg-black/75 backdrop-blur-md flex items-center justify-center p-4"
+      className="fixed inset-0 z-[80] bg-black/80 backdrop-blur-lg flex items-center justify-center p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-[#121212] border border-white/15 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-6 text-white">
+      <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-[#0E0E12] border border-white/12 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-6 text-[#F5F4F0] animate-modal-pop">
         {/* Header */}
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-red-500/15 border border-red-500/25 flex items-center justify-center">
-              <SlidersHorizontal className="w-4 h-4 text-red-400" />
+            <div className="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/25 flex items-center justify-center">
+              <SlidersHorizontal className="w-4 h-4 text-rose-400" />
             </div>
             <div>
-              <h2 className="text-base sm:text-lg font-bold">
-                Ses Stüdyosu & Ekolayzer
+              <h2 className="font-display text-base sm:text-lg font-bold">
+                Ses Stüdyosu &amp; Mastering EQ
               </h2>
               <p className="text-xs text-neutral-400">
-                Hazır mod seçin veya 6 bant EQ ve efektleri canlı özelleştirin
+                Yumuşak 15-bant enterpolasyon ve clipping korumalı canlı ses motoru
               </p>
             </div>
           </div>
@@ -126,9 +165,10 @@ export function AudioStudioModal({
             <button
               onClick={() => {
                 setLocal(DEFAULT_SETTINGS);
+                latestRef.current = DEFAULT_SETTINGS;
                 onSelectPreset("off");
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/5 hover:bg-white/10 text-xs font-medium text-neutral-300 hover:text-white transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/5 hover:bg-white/10 text-xs font-medium text-neutral-300 hover:text-white cursor-pointer btn-tactile"
               title="Tüm efektleri sıfırla"
             >
               <RotateCcw className="w-3.5 h-3.5" />
@@ -136,7 +176,7 @@ export function AudioStudioModal({
             </button>
             <button
               onClick={onClose}
-              className="p-2 rounded-full bg-white/5 hover:bg-white/15 text-neutral-300 hover:text-white transition-colors cursor-pointer"
+              className="p-2 rounded-full bg-white/5 hover:bg-white/15 text-neutral-300 hover:text-white cursor-pointer btn-tactile"
               title="Kapat"
             >
               <X className="w-4 h-4" />
@@ -148,11 +188,11 @@ export function AudioStudioModal({
         <div>
           <div className="flex items-center gap-1.5 mb-2.5">
             <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-            <span className="text-xs font-bold uppercase tracking-wider text-neutral-400">
-              Hazır Ses Modları
+            <span className="text-xs font-semibold text-neutral-300">
+              Stüdyo Ses Modları
             </span>
             {activePreset === "custom" && (
-              <span className="ml-auto text-[11px] font-medium px-2 py-0.5 rounded-full bg-red-500/15 text-red-300 border border-red-500/25">
+              <span className="ml-auto text-[11px] font-medium px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/25">
                 Özel Ayar Aktif
               </span>
             )}
@@ -164,10 +204,10 @@ export function AudioStudioModal({
                 <button
                   key={p.id}
                   onClick={() => onSelectPreset(p.id)}
-                  className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                  className={`px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer btn-tactile ${
                     isActive
-                      ? "bg-white text-black shadow"
-                      : "bg-white/5 text-neutral-300 hover:bg-white/15 hover:text-white border border-white/5"
+                      ? "bg-[#F5F4F0] text-[#060608] shadow"
+                      : "bg-white/5 text-neutral-300 hover:bg-white/15 hover:text-white border border-white/[0.07]"
                   }`}
                 >
                   {p.label}
@@ -177,15 +217,60 @@ export function AudioStudioModal({
           </div>
         </div>
 
-        {/* 6-Band Graphic EQ */}
-        <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-4 space-y-3">
+        {/* 6-Band Graphic EQ with Live Curve Preview */}
+        <div className="bg-white/[0.03] border border-white/[0.08] rounded-2xl p-4 space-y-3.5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-neutral-300">
-              6 Bantlı Ekolayzer
+            <span className="text-xs font-semibold text-neutral-200">
+              6 Bantlı Mastering Ekolayzer
             </span>
-            <span className="text-[11px] text-neutral-500 font-mono">
-              -25% .. +50%
+            <span className="text-[11px] text-neutral-400 font-mono">
+              -25% .. +50% · Headroom Korumalı
             </span>
+          </div>
+
+          {/* Live EQ Response Curve SVG */}
+          <div className="w-full h-20 rounded-xl bg-[#07070A] border border-white/[0.06] overflow-hidden">
+            <svg viewBox="0 0 480 76" className="w-full h-full">
+              <defs>
+                <linearGradient id="eqFill" x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0%" stopColor="#f43f5e" stopOpacity="0.35" />
+                  <stop offset="50%" stopColor="#fb923c" stopOpacity="0.25" />
+                  <stop offset="100%" stopColor="#38bdf8" stopOpacity="0.35" />
+                </linearGradient>
+                <linearGradient id="eqStroke" x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0%" stopColor="#fb7185" />
+                  <stop offset="50%" stopColor="#fdba74" />
+                  <stop offset="100%" stopColor="#38bdf8" />
+                </linearGradient>
+              </defs>
+              <line
+                x1="16"
+                y1={eqCurvePaths.zeroY}
+                x2="464"
+                y2={eqCurvePaths.zeroY}
+                stroke="rgba(255,255,255,0.1)"
+                strokeDasharray="4 4"
+              />
+              <path d={eqCurvePaths.area} fill="url(#eqFill)" />
+              <path
+                d={eqCurvePaths.line}
+                fill="none"
+                stroke="url(#eqStroke)"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+              />
+              {eqCurvePaths.pts.map((pt, idx) => (
+                <circle
+                  key={idx}
+                  cx={pt.x}
+                  cy={pt.y}
+                  r="3.5"
+                  fill="#F5F4F0"
+                  stroke="#07070A"
+                  strokeWidth="1.5"
+                />
+              ))}
+            </svg>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3">
@@ -220,7 +305,9 @@ export function AudioStudioModal({
                     step={0.02}
                     value={val}
                     onChange={(e) => updateBand(idx, Number(e.target.value))}
-                    className="w-full h-1.5 accent-red-500 bg-white/10 rounded-full cursor-pointer"
+                    onPointerUp={flushApply}
+                    onKeyUp={flushApply}
+                    className="w-full h-1.5 accent-rose-500 bg-white/10 rounded-full cursor-pointer"
                   />
                 </div>
               );
@@ -230,9 +317,9 @@ export function AudioStudioModal({
 
         {/* Timescale & Spatial Effects */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-4 space-y-3.5">
-            <span className="text-xs font-bold uppercase tracking-wider text-neutral-300 block">
-              Hız & Perde (Timescale)
+          <div className="bg-white/[0.03] border border-white/[0.08] rounded-2xl p-4 space-y-3.5">
+            <span className="text-xs font-semibold text-neutral-200 block">
+              Hız &amp; Perde (Timescale)
             </span>
 
             <div className="space-y-1">
@@ -255,7 +342,8 @@ export function AudioStudioModal({
                     speed: Number(e.target.value),
                   })
                 }
-                className="w-full h-1.5 accent-red-500 bg-white/10 rounded-full cursor-pointer"
+                onPointerUp={flushApply}
+                className="w-full h-1.5 accent-rose-500 bg-white/10 rounded-full cursor-pointer"
               />
             </div>
 
@@ -279,14 +367,15 @@ export function AudioStudioModal({
                     pitch: Number(e.target.value),
                   })
                 }
-                className="w-full h-1.5 accent-red-500 bg-white/10 rounded-full cursor-pointer"
+                onPointerUp={flushApply}
+                className="w-full h-1.5 accent-rose-500 bg-white/10 rounded-full cursor-pointer"
               />
             </div>
           </div>
 
-          <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-4 space-y-3.5">
-            <span className="text-xs font-bold uppercase tracking-wider text-neutral-300 block">
-              Uzamsal & Atmosfer Efektleri
+          <div className="bg-white/[0.03] border border-white/[0.08] rounded-2xl p-4 space-y-3.5">
+            <span className="text-xs font-semibold text-neutral-200 block">
+              Uzamsal &amp; Atmosfer Efektleri
             </span>
 
             <div className="space-y-1">
@@ -311,6 +400,7 @@ export function AudioStudioModal({
                     rotationHz: Number(e.target.value),
                   })
                 }
+                onPointerUp={flushApply}
                 className="w-full h-1.5 accent-sky-400 bg-white/10 rounded-full cursor-pointer"
               />
             </div>
@@ -335,6 +425,7 @@ export function AudioStudioModal({
                     lowPass: Number(e.target.value),
                   })
                 }
+                onPointerUp={flushApply}
                 className="w-full h-1.5 accent-amber-400 bg-white/10 rounded-full cursor-pointer"
               />
             </div>
@@ -348,9 +439,9 @@ export function AudioStudioModal({
                     tremolo: !local.tremolo,
                   })
                 }
-                className={`flex-1 py-1.5 px-3 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                className={`flex-1 py-1.5 px-3 rounded-xl text-xs font-semibold border cursor-pointer btn-tactile ${
                   local.tremolo
-                    ? "bg-red-500/20 text-red-300 border-red-500/40"
+                    ? "bg-rose-500/20 text-rose-300 border-rose-500/40"
                     : "bg-white/5 text-neutral-400 border-white/10 hover:text-white"
                 }`}
               >
@@ -364,9 +455,9 @@ export function AudioStudioModal({
                     karaoke: !local.karaoke,
                   })
                 }
-                className={`flex-1 py-1.5 px-3 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                className={`flex-1 py-1.5 px-3 rounded-xl text-xs font-semibold border cursor-pointer btn-tactile ${
                   local.karaoke
-                    ? "bg-red-500/20 text-red-300 border-red-500/40"
+                    ? "bg-rose-500/20 text-rose-300 border-rose-500/40"
                     : "bg-white/5 text-neutral-400 border-white/10 hover:text-white"
                 }`}
               >

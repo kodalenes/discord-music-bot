@@ -55,61 +55,74 @@ const PRESET_AUDIO_SETTINGS: Record<
   CustomAudioSettings
 > = {
   off: { ...DEFAULT_AUDIO_SETTINGS },
+  studio: {
+    ...DEFAULT_AUDIO_SETTINGS,
+    preset: "studio",
+    // Tight sub warmth, 250Hz mud dip, crisp presence & air
+    eqBands: [0.12, 0.08, -0.05, 0.04, 0.11, 0.14],
+  },
+  vocal: {
+    ...DEFAULT_AUDIO_SETTINGS,
+    preset: "vocal",
+    eqBands: [-0.08, -0.04, 0.04, 0.16, 0.14, 0.06],
+  },
   bassboost: {
     ...DEFAULT_AUDIO_SETTINGS,
     preset: "bassboost",
-    eqBands: [0.28, 0.22, 0.1, 0, 0, 0.04],
+    eqBands: [0.24, 0.2, -0.04, 0.02, 0.06, 0.08],
   },
   subbass: {
     ...DEFAULT_AUDIO_SETTINGS,
     preset: "subbass",
-    eqBands: [0.42, 0.3, 0.08, -0.05, 0, 0],
+    eqBands: [0.34, 0.24, -0.06, 0, 0.04, 0.04],
   },
   nightcore: {
     ...DEFAULT_AUDIO_SETTINGS,
     preset: "nightcore",
-    speed: 1.18,
-    pitch: 1.18,
+    eqBands: [0.06, 0.04, -0.02, 0.04, 0.08, 0.1],
+    speed: 1.16,
+    pitch: 1.16,
   },
   vaporwave: {
     ...DEFAULT_AUDIO_SETTINGS,
     preset: "vaporwave",
-    eqBands: [0.12, 0.1, 0.05, 0, -0.06, -0.1],
-    speed: 0.85,
-    pitch: 0.82,
-    lowPass: 8,
+    eqBands: [0.12, 0.09, 0.03, 0, -0.05, -0.09],
+    speed: 0.86,
+    pitch: 0.84,
+    lowPass: 6,
   },
   "8d": {
     ...DEFAULT_AUDIO_SETTINGS,
     preset: "8d",
-    rotationHz: 0.2,
+    eqBands: [0.08, 0.06, -0.03, 0.03, 0.08, 0.1],
+    rotationHz: 0.14,
   },
   lofi: {
     ...DEFAULT_AUDIO_SETTINGS,
     preset: "lofi",
-    eqBands: [0.14, 0.1, 0.05, -0.04, -0.12, -0.2],
-    lowPass: 16,
+    eqBands: [0.12, 0.09, 0.04, -0.03, -0.1, -0.18],
+    lowPass: 10,
   },
   rock: {
     ...DEFAULT_AUDIO_SETTINGS,
     preset: "rock",
-    eqBands: [0.18, 0.12, -0.08, 0.06, 0.16, 0.2],
+    eqBands: [0.16, 0.11, -0.07, 0.06, 0.15, 0.18],
   },
   pop: {
     ...DEFAULT_AUDIO_SETTINGS,
     preset: "pop",
-    eqBands: [0.06, 0.1, 0.02, 0.12, 0.14, 0.1],
+    eqBands: [0.08, 0.1, -0.02, 0.11, 0.14, 0.12],
   },
   club: {
     ...DEFAULT_AUDIO_SETTINGS,
     preset: "club",
-    eqBands: [0.25, 0.22, 0.06, 0, 0.12, 0.16],
+    eqBands: [0.22, 0.18, -0.05, 0.03, 0.12, 0.16],
   },
   soft: {
     ...DEFAULT_AUDIO_SETTINGS,
     preset: "soft",
-    eqBands: [0.08, 0.04, 0.02, -0.02, -0.1, -0.16],
-    lowPass: 6,
+    eqBands: [0.08, 0.04, 0, -0.02, -0.08, -0.14],
+    lowPass: 5,
   },
   karaoke: {
     ...DEFAULT_AUDIO_SETTINGS,
@@ -117,6 +130,48 @@ const PRESET_AUDIO_SETTINGS: Record<
     karaoke: true,
   },
 };
+
+/**
+ * Smoothly interpolates the 6 studio sliders onto Lavalink's 15 logarithmic
+ * equalizer bands (0..14) with automatic anti-clipping headroom protection.
+ */
+function buildSmoothLavalinkEqualizer(
+  sliders: [number, number, number, number, number, number]
+): { band: number; gain: number }[] {
+  // Studio anchor positions across Lavalink's 0..14 band scale:
+  // 0:25Hz 1:40Hz 2:63Hz 3:100Hz 4:160Hz 5:250Hz 6:400Hz 7:630Hz 8:1kHz 9:1.6kHz 10:2.5kHz 11:4kHz 12:6.3kHz 13:10kHz 14:16kHz
+  const anchors = [1, 3, 5, 8, 11, 13.5];
+
+  const sampleAt = (pos: number): number => {
+    if (pos <= anchors[0]) return sliders[0];
+    if (pos >= anchors[anchors.length - 1]) return sliders[sliders.length - 1];
+    for (let i = 0; i < anchors.length - 1; i++) {
+      const a = anchors[i];
+      const b = anchors[i + 1];
+      if (pos >= a && pos <= b) {
+        const t = (pos - a) / (b - a);
+        // Cosine interpolation avoids sharp frequency-band steps
+        const mu = (1 - Math.cos(t * Math.PI)) * 0.5;
+        return sliders[i] * (1 - mu) + sliders[i + 1] * mu;
+      }
+    }
+    return 0;
+  };
+
+  const rawBands = Array.from({ length: 15 }, (_, band) => sampleAt(band));
+
+  // Anti-clipping headroom protection: keep positive peaks clean below distortion
+  const maxGain = Math.max(...rawBands);
+  const headroomOffset = maxGain > 0.24 ? Math.min(0.16, (maxGain - 0.24) * 0.65) : 0;
+
+  return rawBands.map((g, band) => {
+    const balanced = Math.max(-0.25, Math.min(0.5, g - headroomOffset));
+    return {
+      band,
+      gain: Math.round(balanced * 1000) / 1000,
+    };
+  });
+}
 
 export class MusicManager {
   private readonly client: Client;
@@ -824,25 +879,7 @@ export class MusicManager {
     const filters: FilterOptions = {};
 
     if (hasEq) {
-      // Map 6 studio sliders onto Lavalink's 15 EQ bands (0..14)
-      const bandMapping: [number, number][] = [
-        [0, s.eqBands[0]],
-        [1, s.eqBands[0]],
-        [2, s.eqBands[1]],
-        [3, s.eqBands[1]],
-        [4, s.eqBands[2]],
-        [5, s.eqBands[2]],
-        [6, s.eqBands[3]],
-        [7, s.eqBands[3]],
-        [8, s.eqBands[3]],
-        [9, s.eqBands[3]],
-        [10, s.eqBands[4]],
-        [11, s.eqBands[4]],
-        [12, s.eqBands[5]],
-        [13, s.eqBands[5]],
-        [14, s.eqBands[5]],
-      ];
-      filters.equalizer = bandMapping.map(([band, gain]) => ({ band, gain }));
+      filters.equalizer = buildSmoothLavalinkEqualizer(s.eqBands);
     }
 
     if (hasTimescale) {

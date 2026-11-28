@@ -1,4 +1,10 @@
-import { useState, useEffect, useRef, type ChangeEvent } from "react";
+import {
+  useState,
+  useEffect,
+  useRef,
+  type ChangeEvent,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import {
   ChevronDown,
   Play,
@@ -24,6 +30,8 @@ import {
   Infinity as InfinityIcon,
   Heart,
   SlidersHorizontal,
+  Sparkles,
+  Captions,
 } from "lucide-react";
 import type {
   AudioFilterPreset,
@@ -32,16 +40,27 @@ import type {
   PlaylistDetails,
   SavedPlaylist,
 } from "../types";
+import { rgbCss, type CoverPalette } from "../colorPalette";
 import { formatDuration } from "../utils";
 import { AUDIO_PRESET_LIST } from "./AudioStudioModal";
 import { useTrackMenu } from "./TrackContextMenu";
+import { useActionFeedback } from "./ActionFeedback";
+import { VisualizerCanvas } from "./VisualizerCanvas";
+import { CinemaLyricsStage } from "./CinemaLyricsStage";
 
 type RightTab = "queue" | "lyrics" | "playlists";
+type StageMode = "stage" | "cinema" | "vj";
+
+const SPECTRUM_BARS = [
+  0.38, 0.62, 0.85, 0.52, 0.94, 0.71, 0.44, 0.88, 0.65, 0.98, 0.57, 0.79, 0.42,
+  0.91, 0.68, 0.84, 0.49, 0.96, 0.61, 0.77, 0.45, 0.87, 0.54, 0.72, 0.36, 0.58,
+];
 
 interface FullPlayerProps {
   isOpen: boolean;
   onClose: () => void;
   playerState: PlayerState;
+  palette: CoverPalette;
   savedPlaylists: SavedPlaylist[];
   onPlay: () => void;
   onPause: () => void;
@@ -68,72 +87,17 @@ interface FullPlayerProps {
     uri?: string;
     title: string;
     artist: string;
+    duration?: number;
   }) => Promise<LyricsResult | null>;
   isLiked: boolean;
   onToggleLike: () => void;
-}
-
-const DEFAULT_COLOR: [number, number, number] = [110, 22, 32];
-
-function extractDominantColor(
-  url: string
-): Promise<[number, number, number] | null> {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => {
-      try {
-        const canvas = document.createElement("canvas");
-        canvas.width = 16;
-        canvas.height = 16;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) {
-          resolve(null);
-          return;
-        }
-        ctx.drawImage(img, 0, 0, 16, 16);
-        const data = ctx.getImageData(0, 0, 16, 16).data;
-        let r = 0;
-        let g = 0;
-        let b = 0;
-        let count = 0;
-
-        for (let i = 0; i < data.length; i += 4) {
-          const pr = data[i];
-          const pg = data[i + 1];
-          const pb = data[i + 2];
-          const brightness = (pr + pg + pb) / 3;
-          if (brightness > 25 && brightness < 230) {
-            r += pr;
-            g += pg;
-            b += pb;
-            count += 1;
-          }
-        }
-
-        if (count === 0) {
-          resolve(null);
-          return;
-        }
-
-        resolve([
-          Math.round(r / count),
-          Math.round(g / count),
-          Math.round(b / count),
-        ]);
-      } catch {
-        resolve(null);
-      }
-    };
-    img.onerror = () => resolve(null);
-    img.src = url;
-  });
 }
 
 export function FullPlayer({
   isOpen,
   onClose,
   playerState,
+  palette,
   savedPlaylists,
   onPlay,
   onPause,
@@ -158,6 +122,12 @@ export function FullPlayer({
   onToggleLike,
 }: FullPlayerProps) {
   const { openTrackMenu } = useTrackMenu();
+  const { triggerQueueFly, isTrackCurrent } = useActionFeedback();
+  const [likeTick, setLikeTick] = useState(0);
+  const [shuffleTick, setShuffleTick] = useState(0);
+  const [skipTick, setSkipTick] = useState(0);
+  const [prevTick, setPrevTick] = useState(0);
+  const [loopTick, setLoopTick] = useState(0);
   const {
     currentTrack,
     queue,
@@ -169,15 +139,20 @@ export function FullPlayer({
     autoplay,
     audioFilter,
   } = playerState;
+
   const [rightTab, setRightTab] = useState<RightTab>("queue");
-  const [accentRgb, setAccentRgb] =
-    useState<[number, number, number]>(DEFAULT_COLOR);
+  const [stageMode, setStageMode] = useState<StageMode>("stage");
+  const [vjBgEnabled, setVjBgEnabled] = useState(true);
   const [isSeeking, setIsSeeking] = useState(false);
   const [localSeekPos, setLocalSeekPos] = useState(0);
   const [previousVolume, setPreviousVolume] = useState(volume || 80);
+  const [tilt, setTilt] = useState({ x: 0, y: 0, hovered: false });
 
   const [lyricsData, setLyricsData] = useState<LyricsResult | null>(null);
   const [isLoadingLyrics, setIsLoadingLyrics] = useState(false);
+  const [lyricOffsetMap, setLyricOffsetMap] = useState<Record<string, number>>(
+    {}
+  );
   const lyricsCacheRef = useRef<Map<string, LyricsResult | null>>(new Map());
   const lyricsTrackKeyRef = useRef<string>("");
 
@@ -186,26 +161,7 @@ export function FullPlayer({
   const [isLoadingPlaylist, setIsLoadingPlaylist] = useState(false);
   const activeLyricRef = useRef<HTMLButtonElement | null>(null);
 
-  // Extract dominant color from current track thumbnail
-  useEffect(() => {
-    let cancelled = false;
-    if (!currentTrack?.thumbnail) {
-      setAccentRgb(DEFAULT_COLOR);
-      return;
-    }
-
-    void extractDominantColor(currentTrack.thumbnail).then((rgb) => {
-      if (!cancelled) {
-        setAccentRgb(rgb ?? DEFAULT_COLOR);
-      }
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [currentTrack?.thumbnail]);
-
-  // Pre-fetch and cache lyrics whenever currentTrack changes (never re-fetches on tab switch)
+  // Pre-fetch and cache lyrics whenever currentTrack changes
   useEffect(() => {
     if (!currentTrack) {
       lyricsTrackKeyRef.current = "";
@@ -239,6 +195,7 @@ export function FullPlayer({
       uri: currentTrack.uri,
       title: currentTrack.title,
       artist: currentTrack.artist,
+      duration: currentTrack.duration,
     })
       .then((res) => {
         lyricsCacheRef.current.set(key, res);
@@ -281,6 +238,21 @@ export function FullPlayer({
     setIsLoadingPlaylist(false);
   };
 
+  const handleCoverMove = (e: ReactMouseEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const nx = (e.clientX - rect.left) / rect.width - 0.5;
+    const ny = (e.clientY - rect.top) / rect.height - 0.5;
+    setTilt({
+      x: -ny * 12,
+      y: nx * 12,
+      hovered: true,
+    });
+  };
+
+  const handleCoverLeave = () => {
+    setTilt({ x: 0, y: 0, hovered: false });
+  };
+
   const duration = currentTrack?.duration || 0;
   const currentPos = isSeeking ? localSeekPos : position;
   const progressPercent =
@@ -307,8 +279,6 @@ export function FullPlayer({
     }
   };
 
-  const [r, g, b] = accentRgb;
-
   const isExactSync = Boolean(
     lyricsData?.syncedLines && lyricsData.syncedLines.length > 0
   );
@@ -332,11 +302,33 @@ export function FullPlayer({
     }));
   })();
 
+  const currentTrackLyricKey = currentTrack
+    ? `${currentTrack.id}|${currentTrack.title}`
+    : "";
+  const lyricOffset = currentTrackLyricKey
+    ? (lyricOffsetMap[currentTrackLyricKey] ?? 0)
+    : 0;
+  const adjustLyricOffset = (delta: number) => {
+    if (!currentTrackLyricKey) return;
+    setLyricOffsetMap((prev) => {
+      const nextVal = Math.max(
+        -10,
+        Math.min(10, Math.round(((prev[currentTrackLyricKey] ?? 0) + delta) * 10) / 10)
+      );
+      return { ...prev, [currentTrackLyricKey]: nextVal };
+    });
+  };
+  const resetLyricOffset = () => {
+    if (!currentTrackLyricKey) return;
+    setLyricOffsetMap((prev) => ({ ...prev, [currentTrackLyricKey]: 0 }));
+  };
+
   const activeLyricIndex = (() => {
     if (displayLines.length === 0) return -1;
+    const syncTime = currentPos + 0.35 + lyricOffset;
     let active = -1;
     for (let i = 0; i < displayLines.length; i++) {
-      if (displayLines[i].time <= currentPos + 0.35) {
+      if (displayLines[i].time <= syncTime) {
         active = i;
       } else {
         break;
@@ -353,97 +345,403 @@ export function FullPlayer({
     });
   }, [activeLyricIndex, isOpen, rightTab]);
 
-  // Boosted bright accent color for active lyric highlight
-  const hiR = Math.min(255, r + 90);
-  const hiG = Math.min(255, g + 90);
-  const hiB = Math.min(255, b + 90);
+  const primary = rgbCss(palette.primary);
+  const secondary = rgbCss(palette.secondary);
+  const highlight = rgbCss(palette.highlight);
 
   return (
     <div
-      className={`fixed inset-0 z-50 pt-16 flex flex-col bg-[#070707] text-white transition-all duration-300 ease-out overflow-hidden ${
+      className={`fixed inset-0 z-50 pt-16 flex flex-col bg-[#060608] text-[#F5F4F0] transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] overflow-hidden ${
         isOpen
           ? "translate-y-0 opacity-100 pointer-events-auto"
-          : "translate-y-full opacity-0 pointer-events-none"
+          : "translate-y-8 opacity-0 pointer-events-none"
       }`}
     >
-      {/* Dynamic Cover-Art Ambient Background */}
+      {/* Dynamic Cover-Art Ambient Stage */}
       <div className="absolute inset-0 pointer-events-none overflow-hidden">
         {currentTrack?.thumbnail && (
           <img
+            key={currentTrack.thumbnail}
             src={currentTrack.thumbnail}
             alt=""
-            className="w-full h-full object-cover blur-[90px] scale-125 opacity-35 transition-all duration-700"
+            className="w-full h-full object-cover blur-[110px] scale-125 opacity-30 transition-all duration-1000"
           />
         )}
+
+        {/* Harmonized Living Aurora Mesh */}
         <div
-          className="absolute inset-0 transition-colors duration-700"
+          className={`absolute -left-24 top-10 w-[520px] h-[520px] rounded-full blur-[130px] transition-all duration-1000 animate-aurora-a ${
+            isPlaying ? "opacity-55" : "opacity-25 paused-anim"
+          }`}
           style={{
-            background: `radial-gradient(circle at 22% 45%, rgba(${r}, ${g}, ${b}, 0.55) 0%, rgba(10, 10, 12, 0.88) 58%, rgba(5, 5, 6, 0.98) 100%)`,
+            background: `radial-gradient(circle, ${rgbCss(palette.primary, 0.85)} 0%, transparent 70%)`,
           }}
         />
+        <div
+          className={`absolute left-[18%] bottom-6 w-[460px] h-[460px] rounded-full blur-[130px] transition-all duration-1000 animate-aurora-b ${
+            isPlaying ? "opacity-45" : "opacity-20 paused-anim"
+          }`}
+          style={{
+            background: `radial-gradient(circle, ${rgbCss(palette.secondary, 0.8)} 0%, transparent 70%)`,
+          }}
+        />
+        <div
+          className="absolute inset-0 transition-all duration-700"
+          style={{
+            background: `radial-gradient(circle at 26% 44%, ${rgbCss(palette.primary, 0.16)} 0%, rgba(7, 7, 10, 0.84) 55%, rgba(6, 6, 8, 0.97) 100%)`,
+          }}
+        />
+        <div className="absolute inset-0 studio-grain opacity-40" />
+
+        {/* Audio-Reactive VJ Particle & Grid Canvas */}
+        {(vjBgEnabled || stageMode === "vj") && (
+          <VisualizerCanvas
+            palette={palette}
+            isPlaying={isPlaying}
+            audioFilter={audioFilter}
+            intensity={stageMode === "vj" ? "full" : "subtle"}
+          />
+        )}
       </div>
 
       {/* Top Header */}
-      <div className="relative z-10 flex items-center justify-between px-4 sm:px-8 py-4 border-b border-white/10">
+      <div className="relative z-10 flex items-center justify-between gap-2 px-4 sm:px-8 py-3.5 border-b border-white/[0.08] bg-black/25 backdrop-blur-md">
         <button
           onClick={onClose}
-          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-semibold transition-colors cursor-pointer"
+          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/10 text-white text-xs font-semibold cursor-pointer btn-tactile shrink-0"
           title="Küçült (Esc)"
         >
           <ChevronDown className="w-4 h-4" />
-          <span>Küçült</span>
+          <span className="hidden sm:inline">Küçült</span>
         </button>
 
-        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-neutral-300">
-          <Radio
-            className={`w-3.5 h-3.5 ${isPlaying ? "text-red-400 animate-pulse" : "text-neutral-500"}`}
-          />
-          <span>Şu An Çalıyor</span>
+        {/* Stage Mode Switcher */}
+        <div className="inline-flex items-center gap-1 p-1 rounded-full bg-white/[0.06] border border-white/[0.1] backdrop-blur-xl">
+          <button
+            onClick={() => setStageMode("stage")}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer btn-tactile ${
+              stageMode === "stage"
+                ? "bg-[#F5F4F0] text-[#060608] shadow"
+                : "text-neutral-300 hover:text-white"
+            }`}
+          >
+            <Radio className="w-3.5 h-3.5" />
+            <span>Sahne</span>
+          </button>
+
+          <button
+            onClick={() => setStageMode("cinema")}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer btn-tactile ${
+              stageMode === "cinema"
+                ? "bg-[#F5F4F0] text-[#060608] shadow"
+                : "text-neutral-300 hover:text-white"
+            }`}
+          >
+            <Captions className="w-3.5 h-3.5" />
+            <span>Sinema Sözleri</span>
+          </button>
+
+          <button
+            onClick={() => setStageMode("vj")}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer btn-tactile ${
+              stageMode === "vj"
+                ? "bg-[#F5F4F0] text-[#060608] shadow"
+                : "text-neutral-300 hover:text-white"
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>VJ Sahne</span>
+          </button>
         </div>
 
-        <div className="w-20" />
+        <div className="flex items-center justify-end gap-2 shrink-0">
+          {stageMode !== "vj" && (
+            <button
+              onClick={() => setVjBgEnabled((prev) => !prev)}
+              style={
+                vjBgEnabled
+                  ? {
+                      backgroundColor: rgbCss(palette.primary, 0.2),
+                      borderColor: rgbCss(palette.highlight, 0.35),
+                      color: highlight,
+                    }
+                  : undefined
+              }
+              className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-semibold border cursor-pointer btn-tactile ${
+                vjBgEnabled
+                  ? ""
+                  : "bg-white/[0.05] border-white/10 text-neutral-400 hover:text-white"
+              }`}
+              title="Arka Plan Parçacık & Lazer Efektini Aç/Kapat"
+            >
+              <Sparkles className="w-3 h-3" />
+              <span>VJ Efekti</span>
+            </button>
+          )}
+          {audioFilter !== "off" && (
+            <button
+              onClick={onOpenAudioStudio}
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer btn-tactile"
+              style={{
+                backgroundColor: rgbCss(palette.primary, 0.18),
+                borderColor: rgbCss(palette.highlight, 0.35),
+                color: highlight,
+              }}
+            >
+              <SlidersHorizontal className="w-3 h-3" />
+              <span>{audioFilter}</span>
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Main Split Content */}
-      <div className="relative z-10 flex-1 overflow-y-auto lg:overflow-hidden w-full px-4 sm:px-8 lg:px-10 py-6 flex flex-col lg:flex-row gap-8 items-center">
-        {/* Left: Large Cover Art & Controls */}
+      {/* Main Content */}
+      {stageMode === "cinema" ? (
+        <CinemaLyricsStage
+          isActive={isOpen && stageMode === "cinema"}
+          currentTrack={currentTrack}
+          palette={palette}
+          isPlaying={isPlaying}
+          currentPos={currentPos}
+          duration={duration}
+          progressPercent={progressPercent}
+          isLiked={isLiked}
+          likeTick={likeTick}
+          skipTick={skipTick}
+          prevTick={prevTick}
+          lyricsData={lyricsData}
+          isLoadingLyrics={isLoadingLyrics}
+          displayLines={displayLines}
+          activeLyricIndex={activeLyricIndex}
+          isExactSync={isExactSync}
+          lyricOffset={lyricOffset}
+          onAdjustLyricOffset={adjustLyricOffset}
+          onResetLyricOffset={resetLyricOffset}
+          onToggleLike={() => {
+            setLikeTick((t) => t + 1);
+            onToggleLike();
+          }}
+          onPlay={onPlay}
+          onPause={onPause}
+          onSkip={() => {
+            setSkipTick((t) => t + 1);
+            onSkip();
+          }}
+          onPrevious={() => {
+            setPrevTick((t) => t + 1);
+            onPrevious();
+          }}
+          onSeekChange={handleSeekChange}
+          onSeekCommit={handleSeekCommit}
+          onSeekToLine={(seconds) => onSeek(seconds)}
+        />
+      ) : (
+      <div className="relative z-10 flex-1 overflow-y-auto lg:overflow-hidden w-full max-w-7xl mx-auto px-4 sm:px-8 lg:px-10 py-6 flex flex-col lg:flex-row gap-8 lg:gap-12 items-center">
+        {/* Left: Living Color-Reactive Cover Art Stage & Controls */}
         <div className="w-full lg:flex-1 flex flex-col items-center justify-center space-y-6">
+          {/* Cover Art Pedestal */}
           <div
-            onContextMenu={(e) => {
-              if (currentTrack) openTrackMenu(e, currentTrack);
-            }}
-            className="w-64 h-64 sm:w-80 sm:h-80 lg:w-[380px] lg:h-[380px] rounded-3xl overflow-hidden bg-neutral-900 shadow-[0_25px_70px_rgba(0,0,0,0.75)] border border-white/15 shrink-0"
+            key={`${currentTrack?.id ?? "none"}-${isOpen ? "open" : "closed"}`}
+            className="relative flex items-center justify-center py-3 px-6 sm:px-10 animate-cover-enter"
           >
-            {currentTrack?.thumbnail ? (
-              <img
-                src={currentTrack.thumbnail}
-                alt={currentTrack.title}
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              <div className="w-full h-full flex items-center justify-center text-neutral-600">
-                <Disc3 className="w-20 h-20 opacity-40" />
-              </div>
+            {/* Expanding Harmonic Pulse Rings when playing */}
+            {isPlaying && currentTrack && (
+              <>
+                <div
+                  className="absolute w-64 h-64 sm:w-80 sm:h-80 lg:w-[348px] lg:h-[348px] rounded-[2rem] pointer-events-none animate-ring-pulse"
+                  style={{
+                    border: `1.5px solid ${rgbCss(palette.highlight, 0.55)}`,
+                    boxShadow: `0 0 36px ${rgbCss(palette.primary, 0.3)}`,
+                  }}
+                />
+                <div
+                  className="absolute w-64 h-64 sm:w-80 sm:h-80 lg:w-[348px] lg:h-[348px] rounded-[2rem] pointer-events-none animate-ring-pulse"
+                  style={{
+                    animationDelay: "1.4s",
+                    border: `1.5px solid ${rgbCss(palette.secondary, 0.5)}`,
+                  }}
+                />
+              </>
             )}
+
+            {/* Deep Color Bloom Halo */}
+            <div
+              className={`absolute w-72 h-72 sm:w-96 sm:h-96 rounded-full blur-[68px] transition-all duration-700 pointer-events-none ${
+                isPlaying ? "opacity-75 scale-105" : "opacity-35 scale-95"
+              }`}
+              style={{
+                background: `radial-gradient(circle at 35% 35%, ${rgbCss(palette.primary, 0.78)} 0%, ${rgbCss(palette.secondary, 0.55)} 50%, transparent 78%)`,
+              }}
+            />
+
+            {/* Peeking Spinning Vinyl Record */}
+            <div
+              className={`hidden sm:flex absolute right-0 sm:-right-4 lg:-right-6 w-56 h-56 sm:w-68 sm:h-68 lg:w-[310px] lg:h-[310px] rounded-full items-center justify-center transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] pointer-events-none ${
+                isPlaying
+                  ? "translate-x-[22%] opacity-95"
+                  : "translate-x-[4%] opacity-60"
+              }`}
+              style={{
+                boxShadow: `0 20px 55px rgba(0,0,0,0.75), 0 0 32px ${rgbCss(palette.primary, isPlaying ? 0.35 : 0.12)}`,
+              }}
+            >
+              <div
+                className={`w-full h-full rounded-full relative flex items-center justify-center animate-vinyl-spin ${
+                  !isPlaying ? "paused-anim" : ""
+                }`}
+                style={{
+                  background:
+                    "repeating-radial-gradient(circle at center, #0e0e13 0px, #0e0e13 2px, #17171f 3px, #0b0b0f 5px)",
+                  border: `1px solid ${rgbCss(palette.highlight, 0.22)}`,
+                }}
+              >
+                {/* Specular vinyl sheen */}
+                <div
+                  className="absolute inset-0 rounded-full opacity-35"
+                  style={{
+                    background:
+                      "conic-gradient(from 40deg, transparent 0deg, rgba(255,255,255,0.22) 32deg, transparent 70deg, transparent 180deg, rgba(255,255,255,0.16) 215deg, transparent 255deg)",
+                  }}
+                />
+                {/* Vinyl Center Label harmonized with cover palette */}
+                <div
+                  className="w-20 h-20 lg:w-24 lg:h-24 rounded-full border-4 border-[#0a0a0d] shadow-inner flex items-center justify-center relative overflow-hidden"
+                  style={{
+                    background: `linear-gradient(135deg, ${primary} 0%, ${secondary} 100%)`,
+                  }}
+                >
+                  {currentTrack?.thumbnail && (
+                    <img
+                      src={currentTrack.thumbnail}
+                      alt=""
+                      className="w-full h-full object-cover opacity-55 mix-blend-overlay"
+                    />
+                  )}
+                  <div className="w-3.5 h-3.5 rounded-full bg-[#060608] border border-white/30 relative z-10" />
+                </div>
+              </div>
+            </div>
+
+            {/* Interactive 3D Sleeve + Conic Chroma Frame */}
+            <div
+              onMouseMove={handleCoverMove}
+              onMouseLeave={handleCoverLeave}
+              onContextMenu={(e) => {
+                if (currentTrack) openTrackMenu(e, currentTrack);
+              }}
+              style={{
+                transform: `perspective(1000px) rotateX(${tilt.x}deg) rotateY(${tilt.y}deg) ${
+                  tilt.hovered ? "scale(1.025)" : ""
+                }`,
+              }}
+              className="relative z-10 transition-transform duration-300 ease-out"
+            >
+              {/* Rotating Conic Chroma Rim */}
+              <div
+                className={`relative p-[2.5px] rounded-[1.85rem] overflow-hidden shadow-[0_28px_80px_rgba(0,0,0,0.85)] transition-all duration-700 ${
+                  isPlaying ? "animate-cover-breathe" : ""
+                }`}
+                style={{
+                  boxShadow: `0 28px 80px rgba(0,0,0,0.85), 0 0 ${isPlaying ? "55px" : "24px"} ${rgbCss(palette.primary, isPlaying ? 0.45 : 0.2)}`,
+                }}
+              >
+                <div
+                  className={`absolute -inset-1/2 animate-conic-glow ${!isPlaying ? "paused-anim opacity-40" : "opacity-95"}`}
+                  style={{
+                    background: `conic-gradient(from 0deg, ${primary}, ${highlight}, ${secondary}, ${primary})`,
+                  }}
+                />
+
+                {/* Cover Image Frame */}
+                <div className="relative w-60 h-60 sm:w-72 sm:h-72 lg:w-[340px] lg:h-[340px] rounded-[1.7rem] overflow-hidden bg-[#0E0E12]">
+                  {currentTrack?.thumbnail ? (
+                    <img
+                      src={currentTrack.thumbnail}
+                      alt={currentTrack.title}
+                      className="w-full h-full object-cover transition-transform duration-700"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-neutral-600">
+                      <Disc3 className="w-20 h-20 opacity-40" />
+                    </div>
+                  )}
+
+                  {/* Subtle Bottom Edge Gradient for Spectrum Integration */}
+                  <div
+                    className="absolute inset-x-0 bottom-0 h-24 pointer-events-none transition-opacity duration-500"
+                    style={{
+                      background: `linear-gradient(to top, rgba(6,6,8,0.88) 0%, ${rgbCss(palette.primary, 0.14)} 55%, transparent 100%)`,
+                      opacity: isPlaying ? 1 : 0.45,
+                    }}
+                  />
+
+                  {/* Specular Shine Sweep on Track Open / Switch */}
+                  {currentTrack && (
+                    <div
+                      key={`shine-${currentTrack.id}-${isOpen ? "open" : "closed"}`}
+                      className="pointer-events-none absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-white/30 to-transparent animate-shine-sweep"
+                    />
+                  )}
+
+                  {/* Living Color-Harmonized Spectrum Bars */}
+                  {currentTrack && (
+                    <div className="absolute inset-x-4 bottom-3.5 h-8 flex items-end justify-between gap-[3px] pointer-events-none">
+                      {SPECTRUM_BARS.map((peak, idx) => (
+                        <span
+                          key={idx}
+                          className={`flex-1 rounded-full eq-bar transition-opacity duration-300 ${
+                            !isPlaying ? "paused-anim opacity-30" : "opacity-95"
+                          }`}
+                          style={{
+                            height: `${Math.round(peak * 100)}%`,
+                            animationDuration: `${0.7 + ((idx * 17) % 9) * 0.08}s`,
+                            animationDelay: `${((idx * 29) % 11) * -0.09}s`,
+                            background: `linear-gradient(to top, ${primary}, ${highlight})`,
+                            boxShadow: isPlaying
+                              ? `0 0 8px ${rgbCss(palette.highlight, 0.45)}`
+                              : "none",
+                          }}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
           </div>
 
-          <div className="w-full max-w-[380px] space-y-4">
+          {/* Track Meta, Seek & Controls */}
+          <div className="w-full max-w-[390px] space-y-4">
             <div className="text-center relative">
               <div className="flex items-center justify-center gap-2">
-                <h2 className="text-xl sm:text-2xl font-bold text-white truncate">
+                <h2 className="font-display text-xl sm:text-2xl font-bold text-[#F5F4F0] truncate tracking-tight">
                   {currentTrack?.title || "Çalınan şarkı yok"}
                 </h2>
                 {currentTrack && (
                   <button
-                    onClick={onToggleLike}
-                    className={`p-1.5 rounded-full transition-colors cursor-pointer shrink-0 ${
+                    onClick={() => {
+                      setLikeTick((t) => t + 1);
+                      onToggleLike();
+                    }}
+                    className={`relative p-1.5 rounded-full transition-all cursor-pointer shrink-0 btn-tactile ${
                       isLiked
-                        ? "text-rose-500 hover:bg-rose-500/10"
+                        ? "text-rose-400 bg-rose-500/15 hover:bg-rose-500/25"
                         : "text-neutral-400 hover:text-white hover:bg-white/10"
                     }`}
                     title={isLiked ? "Beğenilerden Kaldır" : "Beğenilenlere Ekle"}
                   >
-                    <Heart className={`w-5 h-5 ${isLiked ? "fill-current" : ""}`} />
+                    {likeTick > 0 && isLiked && (
+                      <span
+                        key={`fring-${likeTick}`}
+                        className="pointer-events-none absolute inset-0 rounded-full border border-rose-400/70 animate-burst-ring"
+                      />
+                    )}
+                    <Heart
+                      key={`fheart-${likeTick}`}
+                      className={`w-5 h-5 ${isLiked ? "fill-current" : ""} ${
+                        likeTick > 0 ? "animate-heart-burst" : ""
+                      }`}
+                    />
                   </button>
                 )}
               </div>
@@ -452,18 +750,32 @@ export function FullPlayer({
               </p>
               {currentTrack?.requester && (
                 <p className="text-xs text-neutral-400 mt-1">
-                  Ekleyen: {currentTrack.requester}
+                  Ekleyen:{" "}
+                  <span className="text-neutral-200 font-medium">
+                    {currentTrack.requester}
+                  </span>
                 </p>
               )}
             </div>
 
-            {/* Seek Bar */}
+            {/* Seek Bar harmonized with cover palette */}
             <div className="space-y-1.5">
-              <div className="relative h-2 w-full flex items-center group/seek">
-                <div className="absolute inset-x-0 h-1.5 bg-white/15 rounded-full" />
+              <div className="relative h-2.5 w-full flex items-center group/seek">
+                <div className="absolute inset-x-0 h-1.5 bg-white/15 rounded-full overflow-hidden" />
                 <div
-                  className="absolute left-0 h-1.5 bg-white rounded-full"
-                  style={{ width: `${progressPercent}%` }}
+                  className="absolute left-0 h-1.5 rounded-full transition-all duration-150"
+                  style={{
+                    width: `${progressPercent}%`,
+                    background: `linear-gradient(90deg, ${primary} 0%, ${highlight} 100%)`,
+                    boxShadow: `0 0 14px ${rgbCss(palette.primary, 0.7)}`,
+                  }}
+                />
+                <div
+                  className="absolute top-1/2 -translate-y-1/2 -ml-2 w-3.5 h-3.5 rounded-full bg-white shadow-md scale-0 group-hover/seek:scale-100 transition-transform pointer-events-none"
+                  style={{
+                    left: `${progressPercent}%`,
+                    boxShadow: `0 0 10px ${highlight}`,
+                  }}
                 />
                 <input
                   type="range"
@@ -478,67 +790,105 @@ export function FullPlayer({
                   className="relative z-10 w-full h-full opacity-0 cursor-pointer disabled:cursor-not-allowed"
                 />
               </div>
-              <div className="flex justify-between text-[11px] font-mono text-neutral-400">
+              <div className="flex justify-between text-[11px] font-mono text-neutral-400 tabular-nums">
                 <span>{formatDuration(currentPos)}</span>
                 <span>{formatDuration(duration)}</span>
               </div>
             </div>
 
             {/* Playback & Volume Controls */}
-            <div className="flex flex-col items-center gap-3 pt-1">
+            <div className="flex flex-col items-center gap-3.5 pt-1">
               <div className="flex items-center justify-center gap-3">
                 <button
-                  onClick={onShuffle}
+                  onClick={() => {
+                    setShuffleTick((t) => t + 1);
+                    onShuffle();
+                  }}
                   disabled={queue.length < 2}
-                  className="p-2.5 rounded-full text-neutral-300 hover:text-white hover:bg-white/10 disabled:opacity-30 transition-all cursor-pointer"
+                  className="p-2.5 rounded-full text-neutral-300 hover:text-white hover:bg-white/10 disabled:opacity-30 cursor-pointer btn-tactile"
                   title="Kuyruğu Karıştır"
                 >
-                  <Shuffle className="w-4 h-4" />
+                  <Shuffle
+                    key={`fshuf-${shuffleTick}`}
+                    className={`w-4 h-4 ${shuffleTick > 0 ? "animate-spin-nudge" : ""}`}
+                  />
                 </button>
 
                 <button
-                  onClick={onPrevious}
+                  onClick={() => {
+                    setPrevTick((t) => t + 1);
+                    onPrevious();
+                  }}
                   disabled={history.length === 0}
-                  className="p-2.5 rounded-full bg-white/10 hover:bg-white/20 text-white disabled:opacity-30 transition-all cursor-pointer"
+                  className="p-2.5 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/10 text-white disabled:opacity-30 cursor-pointer btn-tactile"
                   title="Önceki Parça"
                 >
-                  <SkipBack className="w-5 h-5" />
+                  <SkipBack
+                    key={`fprev-${prevTick}`}
+                    className={`w-5 h-5 ${prevTick > 0 ? "animate-nudge-left" : ""}`}
+                  />
                 </button>
 
                 {isPlaying ? (
                   <button
                     onClick={onPause}
                     disabled={!currentTrack}
-                    className="w-14 h-14 rounded-full bg-white text-black flex items-center justify-center shadow-xl hover:scale-105 active:scale-95 disabled:opacity-40 transition-all cursor-pointer"
+                    style={{
+                      boxShadow: `0 10px 30px ${rgbCss(palette.primary, 0.45)}`,
+                    }}
+                    className="w-14 h-14 rounded-full bg-[#F5F4F0] text-[#060608] flex items-center justify-center hover:scale-105 disabled:opacity-40 cursor-pointer btn-tactile"
                     title="Duraklat"
                   >
-                    <Pause className="w-6 h-6 fill-black" />
+                    <Pause className="w-6 h-6 fill-current" />
                   </button>
                 ) : (
                   <button
                     onClick={onPlay}
                     disabled={!currentTrack}
-                    className="w-14 h-14 rounded-full bg-white text-black flex items-center justify-center shadow-xl hover:scale-105 active:scale-95 disabled:opacity-40 transition-all cursor-pointer pl-0.5"
+                    style={{
+                      boxShadow: currentTrack
+                        ? `0 10px 28px ${rgbCss(palette.primary, 0.35)}`
+                        : undefined,
+                    }}
+                    className="w-14 h-14 rounded-full bg-[#F5F4F0] text-[#060608] flex items-center justify-center hover:scale-105 disabled:opacity-40 cursor-pointer pl-0.5 btn-tactile"
                     title="Oynat"
                   >
-                    <Play className="w-6 h-6 fill-black" />
+                    <Play className="w-6 h-6 fill-current" />
                   </button>
                 )}
 
                 <button
-                  onClick={onSkip}
+                  onClick={() => {
+                    setSkipTick((t) => t + 1);
+                    onSkip();
+                  }}
                   disabled={!currentTrack}
-                  className="p-2.5 rounded-full bg-white/10 hover:bg-white/20 text-white disabled:opacity-30 transition-all cursor-pointer"
+                  className="p-2.5 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/10 text-white disabled:opacity-30 cursor-pointer btn-tactile"
                   title="Sonraki Parça"
                 >
-                  <SkipForward className="w-5 h-5" />
+                  <SkipForward
+                    key={`fskip-${skipTick}`}
+                    className={`w-5 h-5 ${skipTick > 0 ? "animate-nudge-right" : ""}`}
+                  />
                 </button>
 
                 <button
-                  onClick={onCycleLoop}
-                  className={`p-2.5 rounded-full transition-all cursor-pointer ${
+                  onClick={() => {
+                    setLoopTick((t) => t + 1);
+                    onCycleLoop();
+                  }}
+                  style={
                     loopMode !== "off"
-                      ? "bg-red-500/25 text-red-300 hover:bg-red-500/35"
+                      ? {
+                          backgroundColor: rgbCss(palette.primary, 0.25),
+                          color: highlight,
+                          borderColor: rgbCss(palette.highlight, 0.35),
+                        }
+                      : undefined
+                  }
+                  className={`p-2.5 rounded-full border border-transparent cursor-pointer btn-tactile ${
+                    loopMode !== "off"
+                      ? ""
                       : "text-neutral-300 hover:text-white hover:bg-white/10"
                   }`}
                   title={
@@ -550,9 +900,15 @@ export function FullPlayer({
                   }
                 >
                   {loopMode === "track" ? (
-                    <Repeat1 className="w-4 h-4" />
+                    <Repeat1
+                      key={`floop1-${loopTick}`}
+                      className={`w-4 h-4 ${loopTick > 0 ? "animate-btn-pop" : ""}`}
+                    />
                   ) : (
-                    <Repeat className="w-4 h-4" />
+                    <Repeat
+                      key={`floop-${loopTick}`}
+                      className={`w-4 h-4 ${loopTick > 0 ? "animate-btn-pop" : ""}`}
+                    />
                   )}
                 </button>
               </div>
@@ -571,7 +927,8 @@ export function FullPlayer({
                   max={100}
                   value={volume}
                   onChange={(e) => onSetVolume(Number(e.target.value))}
-                  className="w-24 h-1 bg-white/25 rounded-lg appearance-none cursor-pointer accent-white"
+                  style={{ accentColor: highlight }}
+                  className="w-24 h-1 bg-white/25 rounded-lg appearance-none cursor-pointer"
                   title={`Ses: %${volume}`}
                 />
               </div>
@@ -580,10 +937,18 @@ export function FullPlayer({
               <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
                 <button
                   onClick={onToggleAutoplay}
+                  style={
+                    autoplay
+                      ? {
+                          backgroundColor: primary,
+                          boxShadow: `0 4px 16px ${rgbCss(palette.primary, 0.45)}`,
+                        }
+                      : undefined
+                  }
                   className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer ${
                     autoplay
-                      ? "bg-red-600 text-white shadow"
-                      : "bg-white/10 text-neutral-300 hover:bg-white/20"
+                      ? "text-white"
+                      : "bg-white/[0.08] text-neutral-300 hover:bg-white/[0.16]"
                   }`}
                   title="Benzer şarkılarla otomatik devam"
                 >
@@ -593,10 +958,18 @@ export function FullPlayer({
 
                 <button
                   onClick={onOpenAudioStudio}
+                  style={
+                    audioFilter === "custom"
+                      ? {
+                          backgroundColor: primary,
+                          boxShadow: `0 4px 16px ${rgbCss(palette.primary, 0.45)}`,
+                        }
+                      : undefined
+                  }
                   className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer ${
                     audioFilter === "custom"
-                      ? "bg-red-600 text-white shadow"
-                      : "bg-white/10 text-neutral-200 hover:bg-white/20"
+                      ? "text-white"
+                      : "bg-white/[0.08] text-neutral-200 hover:bg-white/[0.16]"
                   }`}
                   title="Özel 6-Bant EQ ve Gelişmiş Efektler"
                 >
@@ -610,8 +983,8 @@ export function FullPlayer({
                     onClick={() => onSetAudioFilter(preset.id)}
                     className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer ${
                       audioFilter === preset.id
-                        ? "bg-white text-black"
-                        : "bg-white/10 text-neutral-300 hover:bg-white/20"
+                        ? "bg-[#F5F4F0] text-[#060608] shadow"
+                        : "bg-white/[0.08] text-neutral-300 hover:bg-white/[0.16]"
                     }`}
                   >
                     {preset.label}
@@ -622,16 +995,17 @@ export function FullPlayer({
           </div>
         </div>
 
-        {/* Right: Queue / Lyrics / Playlists Panel */}
-        <div className="w-full lg:w-[480px] xl:w-[540px] shrink-0 flex flex-col h-[460px] lg:h-[calc(100vh-140px)] bg-black/35 backdrop-blur-xl border border-white/10 rounded-3xl overflow-hidden shadow-2xl">
+        {/* Right: Queue / Lyrics / Playlists Panel (hidden in pure VJ stage mode) */}
+        {stageMode === "stage" && (
+        <div className="w-full lg:w-[480px] xl:w-[530px] shrink-0 flex flex-col h-[460px] lg:h-[calc(100vh-148px)] bg-[#0A0A0E]/70 backdrop-blur-2xl border border-white/[0.09] rounded-3xl overflow-hidden shadow-[0_24px_70px_rgba(0,0,0,0.65)]">
           {/* Tabs */}
-          <div className="flex items-center gap-1 p-3 border-b border-white/10 bg-white/[0.03]">
+          <div className="flex items-center gap-1 p-2.5 border-b border-white/[0.08] bg-white/[0.02]">
             <button
               onClick={() => setRightTab("queue")}
-              className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+              className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-2xl text-xs font-semibold transition-all cursor-pointer ${
                 rightTab === "queue"
-                  ? "bg-white text-black shadow"
-                  : "text-neutral-300 hover:text-white hover:bg-white/10"
+                  ? "bg-[#F5F4F0] text-[#060608] shadow"
+                  : "text-neutral-300 hover:text-white hover:bg-white/[0.07]"
               }`}
             >
               <Music className="w-3.5 h-3.5" />
@@ -640,10 +1014,10 @@ export function FullPlayer({
 
             <button
               onClick={() => setRightTab("lyrics")}
-              className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+              className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-2xl text-xs font-semibold transition-all cursor-pointer ${
                 rightTab === "lyrics"
-                  ? "bg-white text-black shadow"
-                  : "text-neutral-300 hover:text-white hover:bg-white/10"
+                  ? "bg-[#F5F4F0] text-[#060608] shadow"
+                  : "text-neutral-300 hover:text-white hover:bg-white/[0.07]"
               }`}
             >
               <FileText className="w-3.5 h-3.5" />
@@ -652,10 +1026,10 @@ export function FullPlayer({
 
             <button
               onClick={() => setRightTab("playlists")}
-              className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+              className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-2xl text-xs font-semibold transition-all cursor-pointer ${
                 rightTab === "playlists"
-                  ? "bg-white text-black shadow"
-                  : "text-neutral-300 hover:text-white hover:bg-white/10"
+                  ? "bg-[#F5F4F0] text-[#060608] shadow"
+                  : "text-neutral-300 hover:text-white hover:bg-white/[0.07]"
               }`}
             >
               <ListMusic className="w-3.5 h-3.5" />
@@ -672,29 +1046,29 @@ export function FullPlayer({
                   <p>Sırada başka şarkı yok</p>
                 </div>
               ) : (
-                <div className="divide-y divide-white/5">
+                <div className="divide-y divide-white/[0.05]">
                   {queue.map((track, idx) => (
                     <div
                       key={track.id}
                       onContextMenu={(e) =>
                         openTrackMenu(e, track, { queueTrackId: track.id })
                       }
-                      className="flex items-center gap-3 py-2.5 px-2 rounded-xl hover:bg-white/5 transition-colors group"
+                      className="flex items-center gap-3 py-2.5 px-2 rounded-xl hover:bg-white/[0.05] transition-colors group track-row-live"
                     >
-                      <span className="w-5 text-center text-xs font-mono text-neutral-500 shrink-0">
+                      <span className="w-5 text-center text-xs font-mono text-neutral-500 shrink-0 tabular-nums">
                         {idx + 1}
                       </span>
 
                       <button
                         onClick={() => onPlayNow(track.id)}
-                        className="relative w-10 h-10 rounded-lg overflow-hidden bg-neutral-800 shrink-0 cursor-pointer group/thumb"
+                        className="relative w-10 h-10 rounded-lg overflow-hidden bg-[#16161C] shrink-0 cursor-pointer group/thumb btn-tactile"
                         title="Şimdi Çal"
                       >
                         {track.thumbnail ? (
                           <img
                             src={track.thumbnail}
                             alt={track.title}
-                            className="w-full h-full object-cover"
+                            className="w-full h-full object-cover group-hover/thumb:scale-105 transition-transform duration-300"
                           />
                         ) : (
                           <div className="w-full h-full flex items-center justify-center text-neutral-600">
@@ -711,7 +1085,7 @@ export function FullPlayer({
                         className="min-w-0 flex-1 text-left cursor-pointer"
                         title="Şimdi Çal"
                       >
-                        <p className="text-sm font-medium text-white truncate group-hover:text-red-400 transition-colors">
+                        <p className="text-sm font-medium text-[#F5F4F0] truncate group-hover:text-rose-400 transition-colors">
                           {track.title}
                         </p>
                         <p className="text-xs text-neutral-400 truncate">
@@ -738,7 +1112,7 @@ export function FullPlayer({
                         </button>
                         <button
                           onClick={() => onRemoveTrack(track.id)}
-                          className="p-1.5 rounded-lg text-neutral-400 hover:text-red-400 hover:bg-red-500/10 cursor-pointer"
+                          className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
                           title="Kuyruktan Çıkar"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -757,23 +1131,53 @@ export function FullPlayer({
                 </div>
               ) : isLoadingLyrics ? (
                 <div className="h-full flex flex-col items-center justify-center text-neutral-300 text-sm gap-2 py-12">
-                  <Loader2 className="w-6 h-6 animate-spin text-red-400" />
+                  <Loader2
+                    className="w-6 h-6 animate-spin"
+                    style={{ color: highlight }}
+                  />
                   <span>Şarkı sözleri aranıyor...</span>
                 </div>
               ) : lyricsData ? (
                 <div className="space-y-4 px-2 py-2">
-                  <div className="flex items-center justify-between text-[11px] text-neutral-400 border-b border-white/10 pb-2 sticky top-0 bg-black/50 backdrop-blur-md z-10 px-1 rounded-lg">
-                    <span className="font-semibold text-neutral-300 truncate">
+                  <div className="flex items-center justify-between text-[11px] text-neutral-400 border-b border-white/10 pb-2 sticky top-0 bg-[#0A0A0E]/85 backdrop-blur-md z-10 px-1 rounded-lg gap-2 flex-wrap">
+                    <span className="font-semibold text-neutral-200 truncate">
                       {currentTrack.title}
                     </span>
                     <div className="flex items-center gap-1.5 shrink-0">
                       {displayLines.length > 0 && (
+                        <div className="inline-flex items-center gap-0.5 bg-white/[0.06] border border-white/[0.09] rounded-full px-1.5 py-0.5 text-[10px] font-mono text-neutral-300">
+                          <button
+                            onClick={() => adjustLyricOffset(-0.5)}
+                            className="px-1 hover:text-white cursor-pointer"
+                            title="Sözleri 0.5sn geri al"
+                          >
+                            -0.5s
+                          </button>
+                          <button
+                            onClick={resetLyricOffset}
+                            className="px-1 text-neutral-200 hover:text-white cursor-pointer"
+                            title="Senkronu sıfırla"
+                          >
+                            {lyricOffset === 0
+                              ? "0s"
+                              : `${lyricOffset > 0 ? "+" : ""}${lyricOffset.toFixed(1)}s`}
+                          </button>
+                          <button
+                            onClick={() => adjustLyricOffset(0.5)}
+                            className="px-1 hover:text-white cursor-pointer"
+                            title="Sözleri 0.5sn ileri al"
+                          >
+                            +0.5s
+                          </button>
+                        </div>
+                      )}
+                      {displayLines.length > 0 && (
                         <span
                           className="px-2 py-0.5 rounded-full text-[10px] font-semibold"
                           style={{
-                            backgroundColor: `rgba(${r}, ${g}, ${b}, 0.38)`,
-                            color: `rgb(${hiR}, ${hiG}, ${hiB})`,
-                            border: `1px solid rgba(${hiR}, ${hiG}, ${hiB}, 0.45)`,
+                            backgroundColor: rgbCss(palette.primary, 0.35),
+                            color: highlight,
+                            border: `1px solid ${rgbCss(palette.highlight, 0.45)}`,
                           }}
                         >
                           {isExactSync ? "Senkron" : "Otomatik Senkron"}
@@ -799,9 +1203,9 @@ export function FullPlayer({
                             style={
                               isActive
                                 ? {
-                                    background: `linear-gradient(90deg, rgba(${r}, ${g}, ${b}, 0.45) 0%, rgba(${r}, ${g}, ${b}, 0.12) 100%)`,
-                                    borderLeft: `3px solid rgb(${hiR}, ${hiG}, ${hiB})`,
-                                    textShadow: `0 0 18px rgba(${hiR}, ${hiG}, ${hiB}, 0.55)`,
+                                    background: `linear-gradient(90deg, ${rgbCss(palette.primary, 0.42)} 0%, ${rgbCss(palette.secondary, 0.14)} 100%)`,
+                                    borderLeft: `3px solid ${highlight}`,
+                                    textShadow: `0 0 18px ${rgbCss(palette.highlight, 0.55)}`,
                                   }
                                 : undefined
                             }
@@ -835,7 +1239,10 @@ export function FullPlayer({
             {rightTab === "playlists" &&
               (isLoadingPlaylist ? (
                 <div className="h-full flex flex-col items-center justify-center text-neutral-300 text-sm gap-2 py-12">
-                  <Loader2 className="w-6 h-6 animate-spin text-red-400" />
+                  <Loader2
+                    className="w-6 h-6 animate-spin"
+                    style={{ color: highlight }}
+                  />
                   <span>Çalma listesi yükleniyor...</span>
                 </div>
               ) : selectedPlaylist ? (
@@ -858,7 +1265,8 @@ export function FullPlayer({
                             selectedPlaylist.tracks.map((track) => track.uri)
                           )
                         }
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-red-600 hover:bg-red-500 text-white text-xs font-semibold cursor-pointer shrink-0"
+                        style={{ backgroundColor: primary }}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full hover:brightness-110 text-white text-xs font-semibold cursor-pointer shrink-0 transition-all"
                         title="Tümünü Sıraya Ekle"
                       >
                         <Plus className="w-3.5 h-3.5" />
@@ -867,26 +1275,33 @@ export function FullPlayer({
                     )}
                   </div>
 
-                  <div className="divide-y divide-white/5">
-                    {selectedPlaylist.tracks.map((track, idx) => (
+                  <div className="divide-y divide-white/[0.05]">
+                    {selectedPlaylist.tracks.map((track, idx) => {
+                      const isCurrent = isTrackCurrent(track);
+                      return (
                       <div
                         key={`${track.id}-${idx}`}
-                        className="flex items-center gap-3 py-2 px-1.5 rounded-xl hover:bg-white/5 transition-colors group"
+                        className={`flex items-center gap-3 py-2 px-1.5 rounded-xl transition-colors group track-row-live ${
+                          isCurrent ? "bg-rose-500/[0.1]" : "hover:bg-white/[0.05]"
+                        }`}
                       >
-                        <span className="w-5 text-center text-xs font-mono text-neutral-500 shrink-0">
+                        <span className="w-5 text-center text-xs font-mono text-neutral-500 shrink-0 tabular-nums">
                           {idx + 1}
                         </span>
 
                         <button
-                          onClick={() => onPlayNowUri(track.uri)}
-                          className="relative w-10 h-10 rounded-lg overflow-hidden bg-neutral-800 shrink-0 cursor-pointer group/thumb"
+                          onClick={(e) => {
+                            triggerQueueFly(e.currentTarget, "playNow", track.thumbnail);
+                            onPlayNowUri(track.uri);
+                          }}
+                          className="relative w-10 h-10 rounded-lg overflow-hidden bg-[#16161C] shrink-0 cursor-pointer group/thumb btn-tactile"
                           title="Şimdi Çal"
                         >
                           {track.thumbnail ? (
                             <img
                               src={track.thumbnail}
                               alt={track.title}
-                              className="w-full h-full object-cover"
+                              className="w-full h-full object-cover group-hover/thumb:scale-105 transition-transform duration-300"
                               loading="lazy"
                             />
                           ) : (
@@ -894,36 +1309,51 @@ export function FullPlayer({
                               <Music className="w-4 h-4" />
                             </div>
                           )}
-                          <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 group-hover/thumb:opacity-100 flex items-center justify-center transition-opacity">
-                            <Play className="w-4 h-4 text-white fill-current" />
-                          </div>
+                          {isCurrent && isPlaying ? (
+                            <div className="absolute inset-0 bg-black/45 flex items-end justify-center pb-1.5 gap-[2px]">
+                              <span className="w-[2px] h-3 bg-rose-400 rounded-full eq-bar" />
+                              <span className="w-[2px] h-4 bg-white rounded-full eq-bar" style={{ animationDelay: "-0.2s" }} />
+                              <span className="w-[2px] h-2.5 bg-rose-400 rounded-full eq-bar" style={{ animationDelay: "-0.4s" }} />
+                            </div>
+                          ) : (
+                            <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 group-hover/thumb:opacity-100 flex items-center justify-center transition-opacity">
+                              <Play className="w-4 h-4 text-white fill-current" />
+                            </div>
+                          )}
                         </button>
 
                         <button
-                          onClick={() => onPlayNowUri(track.uri)}
+                          onClick={(e) => {
+                            triggerQueueFly(e.currentTarget, "playNow", track.thumbnail);
+                            onPlayNowUri(track.uri);
+                          }}
                           className="min-w-0 flex-1 text-left cursor-pointer"
                           title="Şimdi Çal"
                         >
-                          <p className="text-sm font-medium text-white truncate group-hover:text-red-400 transition-colors">
+                          <p className={`text-sm font-medium truncate transition-colors ${isCurrent ? "text-rose-300" : "text-[#F5F4F0] group-hover:text-rose-400"}`}>
                             {track.title}
                           </p>
                           <p className="text-xs text-neutral-400 truncate">
                             {track.artist}
                             {track.duration > 0
-                              ? ` • ${formatDuration(track.duration)}`
+                              ? ` · ${formatDuration(track.duration)}`
                               : ""}
                           </p>
                         </button>
 
                         <button
-                          onClick={() => onAddTrack(track.uri)}
-                          className="p-2 rounded-full bg-white/10 hover:bg-white text-white hover:text-black transition-all cursor-pointer shrink-0"
+                          onClick={(e) => {
+                            triggerQueueFly(e.currentTarget, "queue", track.thumbnail);
+                            onAddTrack(track.uri);
+                          }}
+                          className="p-2 rounded-full bg-white/10 hover:bg-white text-white hover:text-black cursor-pointer shrink-0 btn-tactile"
                           title="Kuyruğa Ekle"
                         >
                           <Plus className="w-3.5 h-3.5" />
                         </button>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               ) : savedPlaylists.length === 0 ? (
@@ -937,7 +1367,7 @@ export function FullPlayer({
                     <button
                       key={pl.id}
                       onClick={() => void handleSelectPlaylist(pl.id)}
-                      className="w-full flex items-center gap-3 p-2.5 rounded-2xl bg-white/[0.04] hover:bg-white/10 border border-white/5 transition-colors text-left cursor-pointer group"
+                      className="w-full flex items-center gap-3 p-2.5 rounded-2xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.06] transition-all text-left cursor-pointer group"
                     >
                       <div className="w-12 h-12 rounded-xl overflow-hidden bg-neutral-800 shrink-0">
                         {pl.thumbnail ? (
@@ -953,7 +1383,7 @@ export function FullPlayer({
                         )}
                       </div>
                       <div className="min-w-0 flex-1">
-                        <p className="text-sm font-semibold text-white truncate group-hover:text-red-400 transition-colors">
+                        <p className="text-sm font-semibold text-[#F5F4F0] truncate group-hover:text-rose-400 transition-colors">
                           {pl.title}
                         </p>
                         <p className="text-xs text-neutral-400 truncate mt-0.5">
@@ -968,7 +1398,9 @@ export function FullPlayer({
               ))}
           </div>
         </div>
+        )}
       </div>
+      )}
     </div>
   );
 }

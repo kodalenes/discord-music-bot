@@ -12,6 +12,7 @@ import {
 import type { ListeningStats } from "../types";
 import { formatDuration } from "../utils";
 import { useTrackMenu } from "./TrackContextMenu";
+import { useActionFeedback } from "./ActionFeedback";
 
 interface StatsViewProps {
   stats: ListeningStats;
@@ -36,13 +37,14 @@ export function StatsView({
   onAddTrack,
 }: StatsViewProps) {
   const { openTrackMenu } = useTrackMenu();
+  const { triggerQueueFly, isTrackCurrent, isPlaying } = useActionFeedback();
   const topTrack = stats.topTracks[0] ?? null;
   const topRequester = stats.topRequesters[0] ?? null;
   const maxArtistCount = stats.topArtists[0]?.playCount || 1;
   const maxRequesterCount = stats.topRequesters[0]?.playCount || 1;
 
   return (
-    <div className="w-full max-w-4xl mx-auto space-y-6">
+    <div className="space-y-6">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2.5">
@@ -63,7 +65,7 @@ export function StatsView({
 
       {/* Top 4 Summary Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="bg-[#121212] border border-white/10 rounded-2xl p-4">
+        <div className="bg-[#0E0E12] border border-white/[0.08] rounded-2xl p-4">
           <div className="flex items-center gap-1.5 text-[11px] text-neutral-400 mb-1.5">
             <Flame className="w-3.5 h-3.5 text-red-400" />
             <span>Toplam Çalınan</span>
@@ -74,7 +76,7 @@ export function StatsView({
           <p className="text-[11px] text-neutral-500 mt-0.5">tüm zamanlar</p>
         </div>
 
-        <div className="bg-[#121212] border border-white/10 rounded-2xl p-4">
+        <div className="bg-[#0E0E12] border border-white/[0.08] rounded-2xl p-4">
           <div className="flex items-center gap-1.5 text-[11px] text-neutral-400 mb-1.5">
             <Clock className="w-3.5 h-3.5 text-emerald-400" />
             <span>Toplam Süre</span>
@@ -85,7 +87,7 @@ export function StatsView({
           <p className="text-[11px] text-neutral-500 mt-0.5">dinleme süresi</p>
         </div>
 
-        <div className="bg-[#121212] border border-white/10 rounded-2xl p-4">
+        <div className="bg-[#0E0E12] border border-white/[0.08] rounded-2xl p-4">
           <div className="flex items-center gap-1.5 text-[11px] text-neutral-400 mb-1.5">
             <Crown className="w-3.5 h-3.5 text-amber-400" />
             <span>Favori Şarkı</span>
@@ -98,7 +100,7 @@ export function StatsView({
           </p>
         </div>
 
-        <div className="bg-[#121212] border border-white/10 rounded-2xl p-4">
+        <div className="bg-[#0E0E12] border border-white/[0.08] rounded-2xl p-4">
           <div className="flex items-center gap-1.5 text-[11px] text-neutral-400 mb-1.5">
             <UserCheck className="w-3.5 h-3.5 text-sky-400" />
             <span>En Aktif DJ</span>
@@ -114,8 +116,10 @@ export function StatsView({
         </div>
       </div>
 
+      {/* Main 2-Column Bento: Top 10 Tracks + Artists/DJs */}
+      <div className="grid grid-cols-1 xl:grid-cols-[1.25fr_0.75fr] gap-6 items-start">
       {/* Top 10 Most Played Tracks */}
-      <div className="bg-[#121212] border border-white/10 rounded-2xl p-4 sm:p-5">
+      <div className="bg-[#0E0E12] border border-white/[0.08] rounded-3xl p-4 sm:p-5 shadow-xl">
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-2">
             <Music2 className="w-4 h-4 text-red-400" />
@@ -131,8 +135,9 @@ export function StatsView({
             Henüz şarkı istatistiği birikmedi. Şarkı çaldıkça burada listelenecek.
           </div>
         ) : (
-          <div className="divide-y divide-white/5">
+          <div className="divide-y divide-white/[0.05]">
             {stats.topTracks.map((track, idx) => {
+              const isCurrent = isTrackCurrent(track);
               const rankColor =
                 idx === 0
                   ? "text-amber-400 bg-amber-400/10 border-amber-400/20"
@@ -155,7 +160,11 @@ export function StatsView({
                       duration: track.duration,
                     })
                   }
-                  className="flex items-center gap-3 py-2.5 px-2 -mx-2 rounded-xl hover:bg-white/[0.03] transition-colors group"
+                  className={`flex items-center gap-3 py-2.5 px-2 -mx-2 rounded-xl transition-all group track-row-live ${
+                    isCurrent
+                      ? "bg-rose-500/[0.1] border-l-2 border-rose-500"
+                      : "hover:bg-white/[0.04]"
+                  }`}
                 >
                   <span
                     className={`w-7 h-7 rounded-lg border flex items-center justify-center text-xs font-bold font-mono shrink-0 ${rankColor}`}
@@ -163,28 +172,78 @@ export function StatsView({
                     {idx + 1}
                   </span>
 
-                  <div className="w-10 h-10 rounded-lg overflow-hidden bg-neutral-900 shrink-0 border border-white/5">
+                  <button
+                    onClick={(e) => {
+                      if (track.uri) {
+                        triggerQueueFly(e.currentTarget, "playNow", track.thumbnail);
+                        onPlayNow(track.uri);
+                      }
+                    }}
+                    className="relative w-10 h-10 rounded-lg overflow-hidden bg-[#16161C] shrink-0 border border-white/10 cursor-pointer group/thumb btn-tactile"
+                    title="Hemen Çal"
+                  >
                     {track.thumbnail ? (
                       <img
                         src={track.thumbnail}
                         alt={track.title}
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-cover group-hover/thumb:scale-105 transition-transform duration-300"
                       />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center">
                         <Disc3 className="w-4 h-4 text-neutral-600" />
                       </div>
                     )}
-                  </div>
+                    {isCurrent && isPlaying ? (
+                      <div className="absolute inset-0 bg-black/45 flex items-end justify-center pb-1.5 gap-[2px]">
+                        <span className="w-[2px] h-3 bg-rose-400 rounded-full eq-bar" />
+                        <span
+                          className="w-[2px] h-4 bg-white rounded-full eq-bar"
+                          style={{ animationDelay: "-0.2s" }}
+                        />
+                        <span
+                          className="w-[2px] h-2.5 bg-rose-400 rounded-full eq-bar"
+                          style={{ animationDelay: "-0.4s" }}
+                        />
+                      </div>
+                    ) : (
+                      track.uri && (
+                        <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 group-hover/thumb:opacity-100 flex items-center justify-center transition-opacity">
+                          <Play className="w-4 h-4 text-white fill-current" />
+                        </div>
+                      )
+                    )}
+                  </button>
 
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-white truncate">
-                      {track.title}
-                    </p>
+                  <button
+                    onClick={(e) => {
+                      if (track.uri) {
+                        triggerQueueFly(e.currentTarget, "playNow", track.thumbnail);
+                        onPlayNow(track.uri);
+                      }
+                    }}
+                    className="min-w-0 flex-1 text-left cursor-pointer"
+                    title="Hemen Çal"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <p
+                        className={`text-sm font-medium truncate transition-colors ${
+                          isCurrent
+                            ? "text-rose-300"
+                            : "text-[#F5F4F0] group-hover:text-rose-400"
+                        }`}
+                      >
+                        {track.title}
+                      </p>
+                      {isCurrent && (
+                        <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/30 shrink-0">
+                          Çalıyor
+                        </span>
+                      )}
+                    </div>
                     <p className="text-xs text-neutral-400 truncate">
                       {track.artist}
                     </p>
-                  </div>
+                  </button>
 
                   <div className="flex items-center gap-2 shrink-0">
                     <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-red-500/10 text-red-300 border border-red-500/20 font-mono">
@@ -196,15 +255,21 @@ export function StatsView({
                     {track.uri && (
                       <div className="flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
                         <button
-                          onClick={() => onPlayNow(track.uri)}
-                          className="p-1.5 rounded-lg bg-white text-black hover:bg-neutral-200 transition-colors cursor-pointer"
+                          onClick={(e) => {
+                            triggerQueueFly(e.currentTarget, "playNow", track.thumbnail);
+                            onPlayNow(track.uri);
+                          }}
+                          className="p-1.5 rounded-lg bg-white text-black hover:bg-neutral-200 cursor-pointer btn-tactile"
                           title="Hemen Çal"
                         >
                           <Play className="w-3.5 h-3.5 fill-current" />
                         </button>
                         <button
-                          onClick={() => onAddTrack(track.uri)}
-                          className="p-1.5 rounded-lg bg-white/10 text-white hover:bg-white/20 transition-colors cursor-pointer"
+                          onClick={(e) => {
+                            triggerQueueFly(e.currentTarget, "queue", track.thumbnail);
+                            onAddTrack(track.uri);
+                          }}
+                          className="p-1.5 rounded-lg bg-white/10 text-white hover:bg-white/20 cursor-pointer btn-tactile"
                           title="Kuyruğa Ekle"
                         >
                           <Plus className="w-3.5 h-3.5" />
@@ -219,9 +284,9 @@ export function StatsView({
         )}
       </div>
 
-      {/* Bottom Grid: Top Artists & Top DJs */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="bg-[#121212] border border-white/10 rounded-2xl p-4 sm:p-5">
+      {/* Right Column: Top Artists & Top DJs */}
+      <div className="space-y-6">
+        <div className="bg-[#0E0E12] border border-white/[0.08] rounded-3xl p-4 sm:p-5 shadow-xl">
           <h3 className="text-sm font-bold text-white mb-3">
             En Çok Dinlenen Sanatçılar
           </h3>
@@ -244,9 +309,9 @@ export function StatsView({
                         {item.playCount} çalma
                       </span>
                     </div>
-                    <div className="h-1.5 rounded-full bg-white/5 overflow-hidden">
+                    <div className="h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
                       <div
-                        className="h-full rounded-full bg-gradient-to-r from-red-500 to-rose-400"
+                        className="h-full rounded-full bg-gradient-to-r from-rose-500 to-amber-400 animate-bar-grow"
                         style={{ width: `${pct}%` }}
                       />
                     </div>
@@ -257,7 +322,7 @@ export function StatsView({
           )}
         </div>
 
-        <div className="bg-[#121212] border border-white/10 rounded-2xl p-4 sm:p-5">
+        <div className="bg-[#0E0E12] border border-white/[0.08] rounded-2xl p-4 sm:p-5">
           <h3 className="text-sm font-bold text-white mb-3">
             En Aktif DJ&apos;ler
           </h3>
@@ -282,9 +347,9 @@ export function StatsView({
                         {item.playCount} şarkı
                       </span>
                     </div>
-                    <div className="h-1.5 rounded-full bg-white/5 overflow-hidden">
+                    <div className="h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
                       <div
-                        className="h-full rounded-full bg-gradient-to-r from-sky-500 to-cyan-400"
+                        className="h-full rounded-full bg-gradient-to-r from-sky-500 to-cyan-400 animate-bar-grow"
                         style={{ width: `${pct}%` }}
                       />
                     </div>
@@ -294,6 +359,7 @@ export function StatsView({
             </div>
           )}
         </div>
+      </div>
       </div>
     </div>
   );

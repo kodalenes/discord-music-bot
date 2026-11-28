@@ -10,6 +10,7 @@ import {
 import type { PlaylistDetails } from "../types";
 import { formatDuration } from "../utils";
 import { useTrackMenu } from "./TrackContextMenu";
+import { useActionFeedback } from "./ActionFeedback";
 
 interface PlaylistViewProps {
   details: PlaylistDetails | null;
@@ -33,6 +34,7 @@ export function PlaylistView({
   onCloneAsCustomPlaylist,
 }: PlaylistViewProps) {
   const { openTrackMenu } = useTrackMenu();
+  const { triggerQueueFly, isTrackCurrent, isPlaying } = useActionFeedback();
   if (isLoading) {
     return (
       <div className="bg-[#121212] border border-white/5 rounded-3xl p-8 flex flex-col items-center justify-center min-h-[340px] gap-3 text-neutral-400">
@@ -58,8 +60,8 @@ export function PlaylistView({
   }
 
   return (
-    <div className="bg-[#121212] border border-white/5 rounded-3xl overflow-hidden flex flex-col shadow-xl">
-      <div className="relative p-6 bg-gradient-to-b from-neutral-800/40 to-[#121212] border-b border-white/5">
+    <div className="bg-[#0E0E12] border border-white/[0.08] rounded-3xl overflow-hidden flex flex-col shadow-xl">
+      <div className="relative p-6 bg-gradient-to-b from-neutral-800/35 to-[#0E0E12] border-b border-white/[0.07]">
         <button
           onClick={onBack}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/40 hover:bg-black/60 text-neutral-300 hover:text-white text-xs font-medium mb-4 transition-colors cursor-pointer"
@@ -148,59 +150,81 @@ export function PlaylistView({
           </p>
         ) : (
           <div className="divide-y divide-white/5 rounded-2xl bg-white/[0.02] border border-white/5 overflow-hidden">
-            {details.tracks.map((track, idx) => (
+            {details.tracks.map((track, idx) => {
+              const isCurrent = isTrackCurrent(track);
+              return (
               <div
                 key={`${track.id}-${idx}`}
                 onContextMenu={(e) => openTrackMenu(e, track)}
-                className="flex items-center gap-3 px-3.5 py-2.5 hover:bg-white/5 transition-colors group"
+                className={`flex items-center gap-3 px-3.5 py-2.5 transition-colors group track-row-live ${
+                  isCurrent ? "bg-rose-500/[0.1]" : "hover:bg-white/[0.05]"
+                }`}
               >
                 <span className="w-5 text-center text-xs text-neutral-500 font-mono">
                   {idx + 1}
                 </span>
                 <button
-                  onClick={() => onPlayNow(track.uri)}
-                  className="relative w-10 h-10 rounded-lg overflow-hidden bg-neutral-800 shrink-0 cursor-pointer group/thumb"
+                  onClick={(e) => {
+                    triggerQueueFly(e.currentTarget, "playNow", track.thumbnail);
+                    onPlayNow(track.uri);
+                  }}
+                  className="relative w-10 h-10 rounded-lg overflow-hidden bg-[#16161C] shrink-0 cursor-pointer group/thumb btn-tactile"
                   title="Şimdi Çal"
                 >
                   {track.thumbnail && (
                     <img
                       src={track.thumbnail}
                       alt={track.title}
-                      className="w-full h-full object-cover"
+                      className="w-full h-full object-cover group-hover/thumb:scale-105 transition-transform duration-300"
                       loading="lazy"
                     />
                   )}
-                  <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 group-hover/thumb:opacity-100 flex items-center justify-center transition-opacity">
-                    <Play className="w-4 h-4 text-white fill-current" />
-                  </div>
+                  {isCurrent && isPlaying ? (
+                    <div className="absolute inset-0 bg-black/45 flex items-end justify-center pb-1.5 gap-[2px]">
+                      <span className="w-[2px] h-3 bg-rose-400 rounded-full eq-bar" />
+                      <span className="w-[2px] h-4 bg-white rounded-full eq-bar" style={{ animationDelay: "-0.2s" }} />
+                      <span className="w-[2px] h-2.5 bg-rose-400 rounded-full eq-bar" style={{ animationDelay: "-0.4s" }} />
+                    </div>
+                  ) : (
+                    <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 group-hover/thumb:opacity-100 flex items-center justify-center transition-opacity">
+                      <Play className="w-4 h-4 text-white fill-current" />
+                    </div>
+                  )}
                 </button>
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-white truncate">
+                  <p className={`text-sm font-medium truncate ${isCurrent ? "text-rose-300" : "text-[#F5F4F0]"}`}>
                     {track.title}
                   </p>
                   <p className="text-xs text-neutral-400 truncate">
                     {track.artist}
                     {track.duration > 0
-                      ? ` • ${formatDuration(track.duration)}`
+                      ? ` · ${formatDuration(track.duration)}`
                       : ""}
                   </p>
                 </div>
                 <button
-                  onClick={() => onPlayNow(track.uri)}
-                  className="p-2 rounded-full bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white transition-all cursor-pointer"
+                  onClick={(e) => {
+                    triggerQueueFly(e.currentTarget, "playNow", track.thumbnail);
+                    onPlayNow(track.uri);
+                  }}
+                  className="p-2 rounded-full bg-rose-600/20 hover:bg-rose-600 text-rose-400 hover:text-white cursor-pointer btn-tactile"
                   title="Şimdi Çal"
                 >
                   <Play className="w-3.5 h-3.5 fill-current" />
                 </button>
                 <button
-                  onClick={() => onAddTrack(track.uri)}
-                  className="px-2.5 py-1.5 rounded-full bg-white/10 hover:bg-white text-white hover:text-black text-xs font-semibold transition-all cursor-pointer"
+                  onClick={(e) => {
+                    triggerQueueFly(e.currentTarget, "queue", track.thumbnail);
+                    onAddTrack(track.uri);
+                  }}
+                  className="px-2.5 py-1.5 rounded-full bg-white/10 hover:bg-white text-white hover:text-black text-xs font-semibold cursor-pointer btn-tactile"
                   title="Kuyruğa Ekle"
                 >
                   <Plus className="w-3.5 h-3.5" />
                 </button>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

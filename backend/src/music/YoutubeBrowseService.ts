@@ -411,8 +411,9 @@ export class YoutubeBrowseService {
     uri?: string;
     title: string;
     artist: string;
+    duration?: number;
   }): Promise<LyricsResult | null> {
-    const cacheKey = `${payload.uri ?? ""}|${payload.title}|${payload.artist}`;
+    const cacheKey = `${payload.uri ?? ""}|${payload.title}|${payload.artist}|${payload.duration ?? 0}`;
     if (this.lyricsCache.has(cacheKey)) {
       return this.lyricsCache.get(cacheKey) ?? null;
     }
@@ -441,80 +442,255 @@ export class YoutubeBrowseService {
     uri?: string;
     title: string;
     artist: string;
+    duration?: number;
   }): Promise<LyricsResult | null> {
     const parseLrc = (lrc: string): SyncedLyricLine[] => {
       const lines: SyncedLyricLine[] = [];
-      const regex = /\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]\s*(.*)/;
+      const tagRegex = /\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
       for (const rawLine of lrc.split(/\r?\n/)) {
-        const match = rawLine.match(regex);
-        if (!match) continue;
-        const mins = Number(match[1]);
-        const secs = Number(match[2]);
-        const msPart = match[3] ? Number(match[3].padEnd(3, "0").slice(0, 3)) : 0;
-        const time = mins * 60 + secs + msPart / 1000;
-        const text = match[4]?.trim() ?? "";
-        if (text) {
+        const timestamps: number[] = [];
+        let match: RegExpExecArray | null;
+        tagRegex.lastIndex = 0;
+        while ((match = tagRegex.exec(rawLine)) !== null) {
+          const mins = Number(match[1]);
+          const secs = Number(match[2]);
+          const msPart = match[3]
+            ? Number(match[3].padEnd(3, "0").slice(0, 3))
+            : 0;
+          timestamps.push(mins * 60 + secs + msPart / 1000);
+        }
+        if (timestamps.length === 0) continue;
+        const text = rawLine.replace(tagRegex, "").trim();
+        if (!text) continue;
+        for (const time of timestamps) {
           lines.push({ time, text });
         }
       }
+      lines.sort((a, b) => a.time - b.time);
       return lines;
     };
 
-    const cleanTitle = payload.title
-      .replace(/\(.*?\)|\[.*?\]/g, "")
-      .replace(/official\s*(music\s*)?video|lyrics|audio|hd|4k/gi, "")
-      .trim();
-    const cleanArtist = payload.artist
-      .replace(/\s*-\s*Topic$/i, "")
+    const normalizeText = (input: string): string =>
+      input
+        .toLocaleLowerCase("tr-TR")
+        .normalize("NFKD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/\(.*?\)|\[.*?\]/g, " ")
+        .replace(
+          /\b(official|music|video|lyric|lyrics|audio|hd|4k|visualizer|remastered|live|cover|remix|feat\.?|ft\.?|prod\.?)\b/gi,
+          " "
+        )
+        .replace(/[^\p{L}\p{N}\s]/gu, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+
+    const cleanRawTitle = payload.title
+      .replace(/\(.*?\)|\[.*?\]/g, " ")
+      .replace(
+        /\b(official\s*(music\s*)?video|lyric\s*video|lyrics|audio|visualizer|hd|4k)\b/gi,
+        " "
+      )
+      .replace(/\s+/g, " ")
       .trim();
 
-    const fetchLrc = async (url: string) => {
-      const res = await fetch(url, {
-        headers: { "User-Agent": "TARmusic/1.0" },
-        signal: AbortSignal.timeout(3500),
+    const cleanRawArtist = payload.artist
+      .replace(/\s*-\s*Topic$/i, "")
+      .replace(/\s*(VEVO|Official)$/i, "")
+      .trim();
+
+    // Handle YouTube titles formatted as "Artist - Song Title"
+    const candidates: Array<{ title: string; artist: string }> = [
+      { title: cleanRawTitle, artist: cleanRawArtist },
+    ];
+    const dashMatch = cleanRawTitle.match(/^(.{2,50}?)\s[-–—]\s(.{2,80})$/);
+    if (dashMatch) {
+      candidates.push({
+        artist: dashMatch[1].trim(),
+        title: dashMatch[2].trim(),
       });
-      if (!res.ok) return null;
-      return (await res.json()) as Array<{
-        plainLyrics?: string;
-        syncedLyrics?: string;
-      }>;
+    }
+
+    const targetDuration = payload.duration && payload.duration > 0 ? payload.duration : 0;
+
+    interface LrcItem {
+      id?: number;
+      trackName?: string;
+      artistName?: string;
+      duration?: number;
+      instrumental?: boolean;
+      plainLyrics?: string;
+      syncedLyrics?: string;
+    }
+
+    const fetchLrcList = async (url: string): Promise<LrcItem[]> => {
+      try {
+        const res = await fetch(url, {
+          headers: { "User-Agent": "TARmusic/1.0" },
+          signal: AbortSignal.timeout(3800),
+        });
+        if (!res.ok) return [];
+        const data = await res.json();
+        return Array.isArray(data) ? (data as LrcItem[]) : [];
+      } catch {
+        return [];
+      }
+    };
+
+    const fetchLrcExact = async (
+      trackName: string,
+      artistName: string
+    ): Promise<LrcItem | null> => {
+      if (!trackName || !artistName || !targetDuration) return null;
+      try {
+        const url = `https://lrclib.net/api/get?track_name=${encodeURIComponent(trackName)}&artist_name=${encodeURIComponent(artistName)}&duration=${Math.round(targetDuration)}`;
+        const res = await fetch(url, {
+          headers: { "User-Agent": "TARmusic/1.0" },
+          signal: AbortSignal.timeout(3500),
+        });
+        if (!res.ok) return null;
+        return (await res.json()) as LrcItem;
+      } catch {
+        return null;
+      }
     };
 
     const fetchYtLyrics = async (): Promise<string | null> => {
       if (!payload.uri) return null;
-      const parsed = new URL(payload.uri);
-      const videoId = parsed.searchParams.get("v");
-      if (!videoId) return null;
-      const yt = await this.getClient();
-      const shelf = await yt.music.getLyrics(videoId);
-      return shelf?.description?.text?.trim() || null;
+      try {
+        const parsed = new URL(payload.uri);
+        const videoId = parsed.searchParams.get("v");
+        if (!videoId) return null;
+        const yt = await this.getClient();
+        const shelf = await yt.music.getLyrics(videoId);
+        return shelf?.description?.text?.trim() || null;
+      } catch {
+        return null;
+      }
     };
 
-    const lrcUrl1 = `https://lrclib.net/api/search?track_name=${encodeURIComponent(cleanTitle)}&artist_name=${encodeURIComponent(cleanArtist)}`;
-    const lrcUrl2 = `https://lrclib.net/api/search?q=${encodeURIComponent(`${cleanArtist} ${cleanTitle}`)}`;
+    const primaryCandidate = candidates[0];
+    const altCandidate = candidates[1];
 
-    const [lrc1Res, lrc2Res, ytRes] = await Promise.allSettled([
-      fetchLrc(lrcUrl1),
-      fetchLrc(lrcUrl2),
+    const requests: Array<Promise<LrcItem[]>> = [
+      fetchLrcList(
+        `https://lrclib.net/api/search?track_name=${encodeURIComponent(primaryCandidate.title)}&artist_name=${encodeURIComponent(primaryCandidate.artist)}`
+      ),
+      fetchLrcList(
+        `https://lrclib.net/api/search?q=${encodeURIComponent(`${primaryCandidate.artist} ${primaryCandidate.title}`)}`
+      ),
+    ];
+
+    if (altCandidate) {
+      requests.push(
+        fetchLrcList(
+          `https://lrclib.net/api/search?track_name=${encodeURIComponent(altCandidate.title)}&artist_name=${encodeURIComponent(altCandidate.artist)}`
+        )
+      );
+    }
+
+    const [exactPrimary, exactAlt, searchArrays, ytLyrics] = await Promise.all([
+      fetchLrcExact(primaryCandidate.title, primaryCandidate.artist),
+      altCandidate
+        ? fetchLrcExact(altCandidate.title, altCandidate.artist)
+        : Promise.resolve(null),
+      Promise.all(requests),
       fetchYtLyrics(),
     ]);
 
-    const lrcItems = [
-      ...(lrc1Res.status === "fulfilled" && Array.isArray(lrc1Res.value)
-        ? lrc1Res.value
-        : []),
-      ...(lrc2Res.status === "fulfilled" && Array.isArray(lrc2Res.value)
-        ? lrc2Res.value
-        : []),
-    ];
+    const allItems: LrcItem[] = [];
+    const seenIds = new Set<string>();
+    const pushUnique = (item: LrcItem | null | undefined) => {
+      if (!item || item.instrumental) return;
+      if (!item.syncedLyrics?.trim() && !item.plainLyrics?.trim()) return;
+      const key = item.id
+        ? String(item.id)
+        : `${item.artistName ?? ""}|${item.trackName ?? ""}|${item.duration ?? 0}`;
+      if (seenIds.has(key)) return;
+      seenIds.add(key);
+      allItems.push(item);
+    };
 
-    const syncedMatch = lrcItems.find((item) => item.syncedLyrics?.trim());
-    if (syncedMatch?.syncedLyrics) {
-      const syncedLines = parseLrc(syncedMatch.syncedLyrics);
+    pushUnique(exactPrimary);
+    pushUnique(exactAlt);
+    for (const arr of searchArrays) {
+      for (const item of arr) pushUnique(item);
+    }
+
+    const tokenOverlap = (a: string, b: string): number => {
+      if (!a || !b) return 0;
+      if (a === b) return 1;
+      if (a.includes(b) || b.includes(a)) return 0.85;
+      const tokensA = new Set(a.split(" ").filter((t) => t.length > 1));
+      const tokensB = new Set(b.split(" ").filter((t) => t.length > 1));
+      if (tokensA.size === 0 || tokensB.size === 0) return 0;
+      let shared = 0;
+      for (const t of tokensA) {
+        if (tokensB.has(t)) shared++;
+      }
+      return shared / Math.max(tokensA.size, tokensB.size);
+    };
+
+    const scoreCandidate = (item: LrcItem): number => {
+      const itemTitle = normalizeText(item.trackName ?? "");
+      const itemArtist = normalizeText(item.artistName ?? "");
+      if (!itemTitle) return -100;
+
+      let bestPairScore = -100;
+      for (const cand of candidates) {
+        const candTitle = normalizeText(cand.title);
+        const candArtist = normalizeText(cand.artist);
+
+        const titleSim = tokenOverlap(itemTitle, candTitle);
+        const artistSim = tokenOverlap(itemArtist, candArtist);
+
+        // Must match title reasonably well
+        if (titleSim < 0.45) continue;
+
+        let score = titleSim * 55 + artistSim * 35;
+
+        // Penalize mismatching remix/live/acoustic qualifiers
+        const rawCombined = `${item.trackName ?? ""} ${item.artistName ?? ""}`.toLowerCase();
+        const targetCombined = `${payload.title} ${payload.artist}`.toLowerCase();
+        for (const tag of ["remix", "live", "cover", "sped up", "slowed", "acoustic"]) {
+          const itemHas = rawCombined.includes(tag);
+          const targetHas = targetCombined.includes(tag);
+          if (itemHas !== targetHas) score -= 22;
+        }
+
+        // Strong duration matching when both durations are known
+        if (targetDuration > 0 && item.duration && item.duration > 0) {
+          const diff = Math.abs(item.duration - targetDuration);
+          if (diff <= 2) score += 35;
+          else if (diff <= 5) score += 24;
+          else if (diff <= 10) score += 8;
+          else if (diff <= 18) score -= 18;
+          else score -= 65; // Likely a wrong version/song
+        }
+
+        if (item.syncedLyrics?.trim()) {
+          score += 12;
+        }
+
+        if (score > bestPairScore) {
+          bestPairScore = score;
+        }
+      }
+
+      return bestPairScore;
+    };
+
+    const scored = allItems
+      .map((item) => ({ item, score: scoreCandidate(item) }))
+      .filter((entry) => entry.score >= 38)
+      .sort((a, b) => b.score - a.score);
+
+    const bestSynced = scored.find((e) => e.item.syncedLyrics?.trim());
+    if (bestSynced?.item.syncedLyrics) {
+      const syncedLines = parseLrc(bestSynced.item.syncedLyrics);
       if (syncedLines.length > 0) {
         return {
           lyrics:
-            syncedMatch.plainLyrics?.trim() ||
+            bestSynced.item.plainLyrics?.trim() ||
             syncedLines.map((l) => l.text).join("\n"),
           syncedLines,
           source: "LRCLIB",
@@ -522,14 +698,15 @@ export class YoutubeBrowseService {
       }
     }
 
-    if (ytRes.status === "fulfilled" && ytRes.value) {
-      return { lyrics: ytRes.value, source: "YouTube Music" };
+    // Prefer official YouTube Music lyrics before falling back to unsynced LRCLIB
+    if (ytLyrics) {
+      return { lyrics: ytLyrics, source: "YouTube Music" };
     }
 
-    const plainMatch = lrcItems.find((item) => item.plainLyrics?.trim());
-    if (plainMatch?.plainLyrics) {
+    const bestPlain = scored.find((e) => e.item.plainLyrics?.trim());
+    if (bestPlain?.item.plainLyrics) {
       return {
-        lyrics: plainMatch.plainLyrics.trim(),
+        lyrics: bestPlain.item.plainLyrics.trim(),
         source: "LRCLIB",
       };
     }

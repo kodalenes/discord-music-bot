@@ -28,6 +28,7 @@ import type {
   LikedTrack,
 } from "../types";
 import { isTrackDisliked, isTrackLiked, normalizeTrackMatchKey } from "../utils";
+import { useActionFeedback } from "./ActionFeedback";
 
 export interface ContextTrackInput {
   id?: string;
@@ -123,6 +124,7 @@ export function TrackMenuProvider({
   const [newPlaylistName, setNewPlaylistName] = useState("");
   const [copiedUri, setCopiedUri] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const { triggerQueueFly } = useActionFeedback();
 
   const closeMenu = useCallback(() => {
     setMenu(null);
@@ -198,7 +200,7 @@ export function TrackMenuProvider({
         <div
           ref={menuRef}
           style={{ left: menu.x, top: menu.y }}
-          className="fixed z-[100] w-64 bg-[#181818]/98 backdrop-blur-xl border border-white/15 rounded-2xl shadow-2xl p-1.5 text-white select-none"
+          className="fixed z-[100] w-64 bg-[#121218]/98 backdrop-blur-2xl border border-white/12 rounded-2xl shadow-2xl p-1.5 text-white select-none animate-modal-pop"
           onContextMenu={(e) => e.preventDefault()}
         >
           {/* Mini Track Header */}
@@ -229,33 +231,36 @@ export function TrackMenuProvider({
           {menu.track.uri && (
             <>
               <button
-                onClick={() => {
+                onClick={(e) => {
+                  triggerQueueFly(e.currentTarget, "playNow", menu.track.thumbnail);
                   onPlayNow(menu.track.uri);
                   closeMenu();
                 }}
-                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-neutral-200 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-neutral-200 hover:bg-white/10 hover:text-white transition-colors cursor-pointer btn-tactile"
               >
                 <Play className="w-3.5 h-3.5 text-red-400 fill-current" />
                 <span>Hemen Çal</span>
               </button>
 
               <button
-                onClick={() => {
+                onClick={(e) => {
+                  triggerQueueFly(e.currentTarget, "playNext", menu.track.thumbnail);
                   onPlayNext(menu.track.uri);
                   closeMenu();
                 }}
-                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-neutral-200 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-neutral-200 hover:bg-white/10 hover:text-white transition-colors cursor-pointer btn-tactile"
               >
                 <ListPlus className="w-3.5 h-3.5 text-sky-400" />
                 <span>Sıradaki Olarak Çal</span>
               </button>
 
               <button
-                onClick={() => {
+                onClick={(e) => {
+                  triggerQueueFly(e.currentTarget, "queue", menu.track.thumbnail);
                   onAddTrack(menu.track.uri);
                   closeMenu();
                 }}
-                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-neutral-200 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-neutral-200 hover:bg-white/10 hover:text-white transition-colors cursor-pointer btn-tactile"
               >
                 <Plus className="w-3.5 h-3.5 text-emerald-400" />
                 <span>Kuyruğa Ekle</span>
