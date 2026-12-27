@@ -27,6 +27,7 @@ export interface VoiceEngineCallbacks {
   onError: (message: string) => void;
   onConfigLoaded?: (config: VoiceConfigResponse) => void;
   onVadChange?: (active: boolean) => void;
+  onLevelChange?: (rms: number) => void;
 }
 
 export interface VoiceEngineDeps {
@@ -436,9 +437,12 @@ export class VoiceEngine {
         type?: string;
         buffer?: ArrayBuffer;
         active?: boolean;
+        rms?: number;
       };
 
-      if (msg?.type === "wakeChunk" && msg.buffer && this.status === "listening") {
+      if (msg?.type === "level" && typeof msg.rms === "number") {
+        this.callbacks.onLevelChange?.(msg.rms);
+      } else if (msg?.type === "wakeChunk" && msg.buffer && this.status === "listening") {
         this.worker?.postMessage({ type: "chunk", buffer: msg.buffer }, [
           msg.buffer,
         ]);
@@ -628,8 +632,10 @@ export class VoiceEngine {
           return;
         }
         tempWorklet.port.onmessage = (ev: MessageEvent) => {
-          const msg = ev.data as { type?: string; buffer?: ArrayBuffer };
-          if (msg?.type === "commandComplete" && msg.buffer) {
+          const msg = ev.data as { type?: string; buffer?: ArrayBuffer; rms?: number };
+          if (msg?.type === "level" && typeof msg.rms === "number") {
+            this.callbacks.onLevelChange?.(msg.rms);
+          } else if (msg?.type === "commandComplete" && msg.buffer) {
             resolveCapture = null;
             resolve(new Float32Array(msg.buffer));
           } else if (msg?.type === "commandCancelled") {
@@ -843,6 +849,7 @@ export class VoiceEngine {
     }
 
     this.running = false;
+    this.callbacks.onLevelChange?.(0);
   }
 
   public async stop(): Promise<void> {

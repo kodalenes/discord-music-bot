@@ -39,6 +39,7 @@ export function VoiceAssistantControl({
     fetchConfigLight,
     triggerManualTest,
     clearError,
+    registerLevelBar,
   } = useVoiceAssistant(pin, nickname);
 
   const [isOpen, setIsOpen] = useState(false);
@@ -137,6 +138,31 @@ export function VoiceAssistantControl({
           <Settings2 className="w-3.5 h-3.5" />
         </button>
       </div>
+
+      {/* Razor-thin live mic level meter directly under pill (0 React re-renders, hidden when OFF) */}
+      {isArmed && (
+        <div
+          className="pointer-events-none absolute left-2.5 right-2.5 -bottom-1.5 h-[3px] rounded-full bg-white/10 overflow-hidden"
+          title="Canlı mikrofon ses seviyesi (çizgi: algılama eşiği)"
+        >
+          <div
+            ref={registerLevelBar}
+            className={`h-full w-full origin-left rounded-full transition-transform duration-75 ${
+              status === "capturing"
+                ? "bg-rose-400 shadow-[0_0_8px_rgba(244,63,94,0.8)]"
+                : vadActive
+                  ? "bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.75)]"
+                  : "bg-emerald-400/45"
+            }`}
+            style={{ transform: "scaleX(0)" }}
+          />
+          {/* VAD threshold marker (~0.022 RMS -> ~40% perceptual scale) */}
+          <span
+            className="absolute top-0 bottom-0 w-[1.5px] bg-white/55"
+            style={{ left: "40%" }}
+          />
+        </div>
+      )}
 
       {/* Silent visual command feedback flash (no TTS) */}
       {(lastResult || error) && !isOpen && (
@@ -240,6 +266,39 @@ export function VoiceAssistantControl({
                 </option>
               ))}
             </select>
+
+            {isArmed && (
+              <div className="space-y-1 pt-0.5">
+                <div className="flex items-center justify-between text-[10px] text-neutral-400">
+                  <span>Mikrofon Seviyesi</span>
+                  <span className={vadActive ? "text-emerald-300 font-semibold" : ""}>
+                    {status === "capturing"
+                      ? "Kaydediyor"
+                      : vadActive
+                        ? "Ses algılandı"
+                        : "Sessiz"}
+                  </span>
+                </div>
+                <div className="relative h-2 rounded-full bg-white/[0.08] overflow-hidden">
+                  <div
+                    ref={registerLevelBar}
+                    className={`h-full w-full origin-left rounded-full transition-transform duration-75 ${
+                      status === "capturing"
+                        ? "bg-gradient-to-r from-rose-500 to-rose-300"
+                        : vadActive
+                          ? "bg-gradient-to-r from-emerald-500 to-emerald-300"
+                          : "bg-emerald-500/40"
+                    }`}
+                    style={{ transform: "scaleX(0)" }}
+                  />
+                  <span
+                    className="absolute top-0 bottom-0 w-[1.5px] bg-white/60"
+                    style={{ left: "40%" }}
+                    title="Algılama eşiği"
+                  />
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Sensitivity slider */}

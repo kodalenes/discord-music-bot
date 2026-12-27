@@ -3,6 +3,7 @@ import {
   CommandBuffer,
   OWW_CHUNK_SAMPLES,
   ResamplerChunker,
+  computeRms,
 } from "./audioMath";
 
 // Minimal AudioWorkletGlobalScope declarations (kept local so tsconfig DOM lib stays clean)
@@ -90,11 +91,12 @@ class VoiceCaptureProcessor extends AudioWorkletProcessor {
     if (this.mode === "wake") {
       for (const chunk of chunks) {
         const vadRes = this.vad.processChunk(chunk);
+        this.port.postMessage({ type: "level", rms: vadRes.rms });
         if (vadRes.active !== this.lastVadActive) {
           this.lastVadActive = vadRes.active;
           this.port.postMessage({ type: "vadState", active: vadRes.active });
         }
-        // Zero messages transferred during silence -> 0% ONNX CPU
+        // Zero ONNX wakeChunk messages transferred during silence -> 0% ONNX CPU
         for (const toSend of vadRes.chunksToEmit) {
           const transferable = toSend.slice();
           this.port.postMessage(
@@ -105,6 +107,7 @@ class VoiceCaptureProcessor extends AudioWorkletProcessor {
       }
     } else if (this.mode === "command") {
       for (const chunk of chunks) {
+        this.port.postMessage({ type: "level", rms: computeRms(chunk) });
         const cmdRes = this.commandBuffer.push(chunk);
         if (cmdRes.status === "complete" && cmdRes.pcm) {
           this.mode = "idle";

@@ -50,6 +50,7 @@ export function useVoiceAssistant(pin: string | null, nickname: string) {
 
   const engineRef = useRef<VoiceEngineType | null>(null);
   const flashTimerRef = useRef<number | null>(null);
+  const levelBarRefs = useRef<Set<HTMLElement>>(new Set());
   const mountedRef = useRef(true);
   const toggleIntentRef = useRef(0);
   const activeIntentRef = useRef(false);
@@ -85,17 +86,35 @@ export function useVoiceAssistant(pin: string | null, nickname: string) {
     }, 3500);
   }, []);
 
+  // Direct DOM transform update -> 0 React re-renders while speaking
+  const applyMicLevel = useCallback((rms: number) => {
+    const normalized = rms <= 0.0005 ? 0 : Math.min(1, Math.sqrt(rms / 0.14));
+    const scale = `scaleX(${normalized.toFixed(3)})`;
+    for (const el of levelBarRefs.current) {
+      el.style.transform = scale;
+    }
+  }, []);
+
+  const registerLevelBar = useCallback((el: HTMLElement | null) => {
+    if (!el) return;
+    levelBarRefs.current.add(el);
+    return () => {
+      levelBarRefs.current.delete(el);
+    };
+  }, []);
+
   const stop = useCallback(async () => {
     toggleIntentRef.current++;
     activeIntentRef.current = false;
     const engine = engineRef.current;
     engineRef.current = null;
     setVadActive(false);
+    applyMicLevel(0);
     if (engine) {
       await engine.stop();
     }
     setStatus("off");
-  }, []);
+  }, [applyMicLevel]);
 
   // Full teardown on unmount or logout (pin cleared)
   useEffect(() => {
@@ -206,12 +225,16 @@ export function useVoiceAssistant(pin: string | null, nickname: string) {
             if (!mountedRef.current) return;
             setVadActive(active);
           },
+          onLevelChange: (rms) => {
+            if (!mountedRef.current) return;
+            applyMicLevel(rms);
+          },
         },
       });
       engineRef.current = engine;
       return engine;
     },
-    [showResultFlash]
+    [showResultFlash, applyMicLevel]
   );
 
   const toggle = useCallback(async () => {
@@ -299,5 +322,6 @@ export function useVoiceAssistant(pin: string | null, nickname: string) {
     fetchConfigLight,
     triggerManualTest,
     clearError,
+    registerLevelBar,
   };
 }
