@@ -100,6 +100,7 @@ describe("audioMath", () => {
       speechStartTimeoutChunks: 10,
       trailingSilenceChunks: 3,
       minSpeechChunks: 2,
+      minConsecutiveSpeechChunks: 2,
       maxChunks: 20,
     });
     cb2.start(0.002);
@@ -111,8 +112,23 @@ describe("audioMath", () => {
     assert.equal(done.status, "complete");
     assert.ok(done.pcm && done.pcm.length === 5 * OWW_CHUNK_SAMPLES);
 
-    // 3. Continuous speech hits max cap
-    const cb3 = new CommandBuffer({ maxChunks: 4, minSpeechChunks: 1 });
+    // 3. Scattered isolated clicks must NOT complete as speech (requires contiguous speech burst)
+    const cbClicks = new CommandBuffer({
+      minSpeechChunks: 4,
+      minConsecutiveSpeechChunks: 3,
+      trailingSilenceChunks: 2,
+      maxChunks: 12,
+    });
+    cbClicks.start(0.002);
+    let clickRes = cbClicks.push(makeConstantChunk(0.15));
+    for (let i = 0; i < 11; i++) {
+      // alternating loud click / silence -> never reaches 3 consecutive speech chunks
+      clickRes = cbClicks.push(makeConstantChunk(i % 2 === 0 ? 0.001 : 0.15));
+    }
+    assert.equal(clickRes.status, "cancelled_no_speech");
+
+    // 4. Continuous speech hits max cap
+    const cb3 = new CommandBuffer({ maxChunks: 4, minSpeechChunks: 1, minConsecutiveSpeechChunks: 1 });
     cb3.start(0.002);
     let res3 = cb3.push(makeConstantChunk(0.15));
     for (let i = 0; i < 3; i++) {

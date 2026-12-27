@@ -7,7 +7,7 @@ import type {
 } from "../types";
 import type { VoiceEngine as VoiceEngineType } from "../voice/VoiceEngine";
 
-const THRESHOLD_STORAGE_KEY = "muzik_voice_threshold";
+const THRESHOLD_STORAGE_KEY = "muzik_voice_threshold_v2";
 const DEVICE_STORAGE_KEY = "muzik_voice_device_id";
 
 export interface AudioInputDeviceOption {
@@ -18,7 +18,7 @@ export interface AudioInputDeviceOption {
 function readStoredThreshold(): number {
   try {
     const raw = localStorage.getItem(THRESHOLD_STORAGE_KEY);
-    if (!raw) return 0.5;
+    if (!raw) return 0.65;
     const parsed = Number.parseFloat(raw);
     if (Number.isFinite(parsed) && parsed >= 0.3 && parsed <= 0.9) {
       return parsed;
@@ -26,7 +26,7 @@ function readStoredThreshold(): number {
   } catch {
     // ignore storage access issues
   }
-  return 0.5;
+  return 0.65;
 }
 
 function readStoredDeviceId(): string {

@@ -159,7 +159,8 @@ async function handleChunk(buffer: ArrayBuffer): Promise<void> {
 
   if (score >= threshold) {
     consecutiveHits++;
-    if (consecutiveHits >= 2 || score >= Math.min(0.92, threshold + 0.25)) {
+    // Always require >= 2 consecutive frames (160ms+) to eliminate single-frame ambient spikes
+    if (consecutiveHits >= 2) {
       consecutiveHits = 0;
       featureBuffer.reset();
       workerScope.postMessage({ type: "detected", score });

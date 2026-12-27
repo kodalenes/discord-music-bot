@@ -436,4 +436,85 @@ describe("VoiceEngine lifecycle", () => {
     assert.equal(env2.counts().trackStopped, 1);
     assert.equal(env2.counts().audioCtxClosed, 1);
   });
+
+  it("plays a subtle confirmation beep via Web Audio when wake word triggers capturing", async () => {
+    const env = createFakeAudioEnv();
+    const cfg = makeVoiceConfig();
+    let oscStarted = 0;
+    let oscStopped = 0;
+    let oscDisconnected = 0;
+    const freqEvents: number[] = [];
+
+    const createAudioContextWithOsc: VoiceEngineDeps["createAudioContext"] = () => {
+      const base = env.createAudioContext();
+      const fakeOsc = {
+        type: "sine",
+        frequency: {
+          setValueAtTime: (v: number) => freqEvents.push(v),
+          exponentialRampToValueAtTime: (v: number) => freqEvents.push(v),
+        },
+        connect: () => {},
+        disconnect: () => {
+          oscDisconnected++;
+        },
+        start: () => {
+          oscStarted++;
+        },
+        stop: () => {
+          oscStopped++;
+        },
+        onended: null as (() => void) | null,
+      };
+      const fakeGain = {
+        gain: {
+          value: 0,
+          setValueAtTime: () => {},
+          linearRampToValueAtTime: () => {},
+          exponentialRampToValueAtTime: () => {},
+        },
+        connect: () => {},
+        disconnect: () => {},
+      };
+      return Object.assign(base, {
+        currentTime: 0,
+        createGain: () => fakeGain,
+        createOscillator: () => fakeOsc,
+      }) as unknown as AudioContext;
+    };
+
+    const engine = new VoiceEngine({
+      apiUrl: "http://localhost:3001",
+      pin: "1234",
+      nickname: "m0dY",
+      threshold: 0.5,
+      callbacks: {
+        onStatusChange: () => {},
+        onResult: () => {},
+        onError: (e) => assert.fail(`Unexpected error: ${e}`),
+      },
+      deps: {
+        fetchImpl: async (input) =>
+          String(input).includes("/api/voice/config")
+            ? new Response(JSON.stringify(cfg), { status: 200 })
+            : new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 }),
+        getUserMedia: async () => env.fakeStream,
+        createAudioContext: createAudioContextWithOsc,
+        createWorker: env.createWorker,
+        createWorkletNode: env.createWorkletNode,
+        getWorkletUrl: async () => "mock-worklet.js",
+        cachesImpl: null,
+      },
+    });
+
+    await engine.start();
+    assert.equal(oscStarted, 0);
+
+    env.emitWorker({ type: "detected", score: 0.9 });
+    assert.equal(oscStarted, 1);
+    assert.equal(oscStopped, 1);
+    assert.equal(freqEvents.length, 2);
+
+    await engine.stop();
+    assert.equal(oscDisconnected, 0);
+  });
 });

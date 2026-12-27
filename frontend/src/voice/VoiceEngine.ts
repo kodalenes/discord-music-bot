@@ -382,6 +382,38 @@ export class VoiceEngine {
     }
   }
 
+  private playWakeBeep(ctx: AudioContext | null): void {
+    if (!ctx || typeof ctx.createOscillator !== "function") return;
+    try {
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(660, now);
+      osc.frequency.exponentialRampToValueAtTime(880, now + 0.08);
+
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.09, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.onended = () => {
+        try {
+          osc.disconnect();
+          gain.disconnect();
+        } catch {
+          // ignore cleanup errors
+        }
+      };
+      osc.start(now);
+      osc.stop(now + 0.12);
+    } catch {
+      // Never block command capture if audio feedback fails
+    }
+  }
+
   private bindRuntimeHandlers(myGen: number): void {
     if (!this.worker || !this.workletNode) return;
 
@@ -390,6 +422,7 @@ export class VoiceEngine {
       const msg = ev.data as { type?: string; score?: number; message?: string };
 
       if (msg?.type === "detected" && this.status === "listening") {
+        this.playWakeBeep(this.audioCtx);
         this.setStatus("capturing");
         this.workletNode?.port.postMessage({ type: "mode", mode: "command" });
       } else if (msg?.type === "error") {
@@ -484,6 +517,7 @@ export class VoiceEngine {
   public async triggerManualCommand(): Promise<void> {
     if (this.running && this.workletNode) {
       if (this.status !== "listening") return;
+      this.playWakeBeep(this.audioCtx);
       this.setStatus("capturing");
       this.workletNode.port.postMessage({ type: "mode", mode: "command" });
       return;
@@ -584,6 +618,7 @@ export class VoiceEngine {
       tempSource.connect(tempWorklet);
       tempWorklet.connect(tempGain);
       tempGain.connect(tempCtx.destination);
+      this.playWakeBeep(tempCtx);
 
       const capturedPcm = await new Promise<Float32Array | null>((resolve) => {
         resolveCapture = resolve;

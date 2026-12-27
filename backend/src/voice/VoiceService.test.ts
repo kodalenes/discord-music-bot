@@ -293,4 +293,67 @@ describe("VoiceService", () => {
     assert.equal(textRes.body.ok, false);
     assert.match(textRes.body.message, /Lavalink disconnected/);
   });
+
+  it("rejects Groq verbose_json responses with high no_speech_prob or low avg_logprob", async () => {
+    const { manager, calls } = createFakeManager();
+    let fakeNow = 90_000;
+    let mode: "no_speech" | "low_conf" | "good" = "no_speech";
+
+    const service = new VoiceService({
+      getMusicManager: () => manager,
+      emitActivity: () => {},
+      now: () => (fakeNow += 5000),
+      fetchImpl: async () => {
+        if (mode === "no_speech") {
+          return new Response(
+            JSON.stringify({
+              text: "Ebru Gündeş Evet aç",
+              segments: [{ no_speech_prob: 0.82, avg_logprob: -0.4 }],
+            }),
+            { status: 200 }
+          );
+        }
+        if (mode === "low_conf") {
+          return new Response(
+            JSON.stringify({
+              text: "Ebru Gündeş Evet aç",
+              segments: [{ no_speech_prob: 0.2, avg_logprob: -1.35 }],
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            text: "Ege'den Bici Bici aç",
+            segments: [{ no_speech_prob: 0.08, avg_logprob: -0.25 }],
+          }),
+          { status: 200 }
+        );
+      },
+      voiceConfig: {
+        groqApiKey: "gsk_test",
+        wakeWordLabel: "Hey Batman",
+        keywordFile: "hey_batman.onnx",
+        modelsDir: tmpDir,
+        dedupCooldownMs: 2500,
+      },
+    });
+
+    const r1 = await service.processAudioCommand(Buffer.alloc(64), "m0dY");
+    assert.equal(r1.body.ok, false);
+    assert.equal(r1.body.action, "none");
+    assert.equal(calls.length, 0);
+
+    mode = "low_conf";
+    const r2 = await service.processAudioCommand(Buffer.alloc(64), "m0dY");
+    assert.equal(r2.body.ok, false);
+    assert.equal(r2.body.action, "none");
+    assert.equal(calls.length, 0);
+
+    mode = "good";
+    const r3 = await service.processAudioCommand(Buffer.alloc(64), "m0dY");
+    assert.equal(r3.body.ok, true);
+    assert.equal(r3.body.action, "play_now");
+    assert.equal(calls.some((c) => c.method === "playNow"), true);
+  });
 });

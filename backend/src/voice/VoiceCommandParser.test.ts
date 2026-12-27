@@ -90,7 +90,7 @@ describe("VoiceCommandParser", () => {
     });
   });
 
-  it("rejects empty transcripts, wake-only phrases, and Whisper silence hallucinations (Review Focus #2)", () => {
+  it("rejects empty transcripts, wake-only phrases, Whisper silence hallucinations, and bare single filler words", () => {
     for (const sample of [
       "",
       "   ",
@@ -101,10 +101,28 @@ describe("VoiceCommandParser", () => {
       "Abone olmayı unutmayın!",
       "Thank you.",
       "Thanks for watching!",
+      "Evet.",
+      "evet",
+      "Tamam",
+      "Hayır",
+      "[Müzik]",
+      "[Alkış]",
+      "(müzik)",
+      "♪",
+      "Görüşürüz",
+      "kanka",
+      "ne",
+      "oyun",
     ]) {
       const parsed = parseVoiceCommand(sample, "Hey Batman");
       assert.equal(parsed.action, "none", `Expected none for "${sample}"`);
     }
+
+    // Single-word song WITH explicit verb must still work
+    assert.deepEqual(parseVoiceCommand("Duman aç"), {
+      action: "play_now",
+      query: "duman",
+    });
   });
 
   it("preserves English/Turkish words ending in -den/-dan/-ten/-tan without apostrophe (Finding #4)", () => {

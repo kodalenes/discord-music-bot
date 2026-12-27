@@ -10,7 +10,74 @@ const WHISPER_HALLUCINATION_PATTERNS: readonly RegExp[] = [
   /^subtitles?(?:\s|$)/,
   /^you$/,
   /^mbc(?:\s|$)/,
+  /^m[uü]zik$/,
+  /^alk[ıi][sş]$/,
+  /^sessizlik$/,
+  /^g[uü]l[uü][sş]me$/,
+  /^g[uü]lme$/,
+  /^music$/,
+  /^applause$/,
+  /^laughter$/,
+  /^ho[sş][cç]a kal[ıi]n$/,
+  /^g[oö]r[uü][sş][uü]r[uü]z$/,
+  /^sa[gğ]\s*ol$/,
+  /^eyvallah$/,
+  /^te[sş]ekk[uü]r(?:ler| ederim)?$/,
 ];
+
+const NON_SONG_SINGLE_WORDS = new Set([
+  "evet",
+  "hayır",
+  "tamam",
+  "aynen",
+  "olur",
+  "peki",
+  "yok",
+  "hm",
+  "hmm",
+  "hı",
+  "ee",
+  "aa",
+  "of",
+  "ah",
+  "oh",
+  "müzik",
+  "alkış",
+  "sessizlik",
+  "selam",
+  "merhaba",
+  "naber",
+  "kanka",
+  "abi",
+  "oyun",
+  "ne",
+  "ya",
+  "ve",
+  "de",
+  "da",
+  "bi",
+  "bir",
+  "ok",
+  "okay",
+  "yes",
+  "no",
+  "yeah",
+  "bye",
+  "hello",
+  "hey",
+]);
+
+function isBracketedNoiseOnly(input: string): boolean {
+  const trimmed = input.trim();
+  if (!trimmed) return true;
+  // Strip bracketed/parenthesized Whisper non-speech tags like [Müzik], (Alkış), ♪
+  const stripped = trimmed
+    .replace(/\[[^\]]*\]/g, " ")
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/[♪♫♫♬♩]+/g, " ")
+    .trim();
+  return stripped.length === 0;
+}
 
 const BUILTIN_WAKE_PREFIXES: readonly string[] = [
   "hey batman",
@@ -131,6 +198,10 @@ export function parseVoiceCommand(
   transcript: string,
   wakeWordLabel?: string
 ): ParsedVoiceCommand {
+  if (isBracketedNoiseOnly(transcript)) {
+    return { action: "none", reason: "hallucination" };
+  }
+
   const normalizedRaw = normalizeTurkish(transcript);
   if (!normalizedRaw) {
     return { action: "none", reason: "empty" };
@@ -221,11 +292,17 @@ export function parseVoiceCommand(
     if (query) return { action: "play_now", query };
   }
 
-  // Bare song/artist query defaults to play_now
+  // Bare song/artist query defaults to play_now ONLY when it has >= 2 words
+  // (Single bare words like "Evet", "Tamam", "Kanka" are far more likely to be Whisper hallucinations / ambient speech)
   const bareQuery = cleanSearchQuery(body);
-  if (bareQuery.length >= 2) {
+  const words = bareQuery.split(" ").filter(Boolean);
+  if (
+    words.length >= 2 &&
+    bareQuery.length >= 4 &&
+    !words.every((w) => NON_SONG_SINGLE_WORDS.has(w))
+  ) {
     return { action: "play_now", query: bareQuery };
   }
 
-  return { action: "none", reason: "empty" };
+  return { action: "none", reason: words.length === 1 ? "hallucination" : "empty" };
 }

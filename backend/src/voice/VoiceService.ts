@@ -20,7 +20,7 @@ const SAFE_MODEL_FILENAME_RE = /^[a-zA-Z0-9._-]+\.onnx$/;
 const GROQ_TRANSCRIPTIONS_URL =
   "https://api.groq.com/openai/v1/audio/transcriptions";
 const GROQ_WHISPER_PROMPT =
-  "Hey Batman, Ege'den Bici Bici aç, Tarkan'dan Kuzu Kuzu çal, sıraya ekle, sıradaki çal, geç, önceki, dur, devam et, sesi kıs, sesi aç, karıştır.";
+  "Hey Batman, şarkı aç, sıraya ekle, sıradaki çal, geç, önceki, dur, devam et, sesi kıs, sesi aç, karıştır.";
 
 export interface VoiceMusicController {
   getState: () => PlayerState;
@@ -214,7 +214,7 @@ export class VoiceService {
       form.append("model", "whisper-large-v3-turbo");
       form.append("language", "tr");
       form.append("temperature", "0");
-      form.append("response_format", "json");
+      form.append("response_format", "verbose_json");
       form.append("prompt", GROQ_WHISPER_PROMPT);
 
       const response = await this.fetchImpl(GROQ_TRANSCRIPTIONS_URL, {
@@ -251,9 +251,47 @@ export class VoiceService {
         };
       }
 
-      const data = (await response.json()) as { text?: string };
+      const data = (await response.json()) as {
+        text?: string;
+        segments?: Array<{
+          no_speech_prob?: number;
+          avg_logprob?: number;
+          text?: string;
+        }>;
+      };
       const transcript = (data.text ?? "").trim();
-      return await this.executeParsedTranscript(transcript, requester);
+
+      // Reject low-confidence / high no_speech_prob silence hallucinations BEFORE parsing or playing anything
+      const segs = Array.isArray(data.segments) ? data.segments : [];
+      if (segs.length > 0) {
+        const maxNoSpeech = Math.max(
+          ...segs.map((s) => (typeof s.no_speech_prob === "number" ? s.no_speech_prob : 0))
+        );
+        const avgLogProb =
+          segs.reduce((acc, s) => acc + (typeof s.avg_logprob === "number" ? s.avg_logprob : 0), 0) /
+          segs.length;
+
+        if (maxNoSpeech >= 0.55 || avgLogProb <= -1.0) {
+          console.log(
+            `[VoiceCmd] REJECTED (${requester}) | "${transcript}" | noSpeech=${maxNoSpeech.toFixed(2)} logProb=${avgLogProb.toFixed(2)}`
+          );
+          return {
+            statusCode: 200,
+            body: {
+              ok: false,
+              transcript,
+              action: "none",
+              message: "Konuşma net algılanamadı.",
+            },
+          };
+        }
+      }
+
+      const execResult = await this.executeParsedTranscript(transcript, requester);
+      console.log(
+        `[VoiceCmd] ${requester} | "${transcript}" -> ${execResult.body.action} (ok=${execResult.body.ok})`
+      );
+      return execResult;
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Ses komutu işlenemedi.";

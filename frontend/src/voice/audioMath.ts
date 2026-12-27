@@ -123,7 +123,7 @@ export class AdaptiveVadGate {
   constructor(options?: AdaptiveVadGateOptions) {
     this.preBufferChunks = options?.preBufferChunks ?? 12; // ~0.96s
     this.hangoverChunks = options?.hangoverChunks ?? 19; // ~1.52s
-    this.minThreshold = options?.minThreshold ?? 0.014;
+    this.minThreshold = options?.minThreshold ?? 0.022;
     this.noiseMultiplier = options?.noiseMultiplier ?? 2.6;
   }
 
@@ -150,8 +150,8 @@ export class AdaptiveVadGate {
         };
       }
 
-      // Smoothly adapt ambient noise floor while silent
-      this.noiseFloor = this.noiseFloor * 0.94 + rms * 0.06;
+      // Smoothly adapt ambient noise floor while silent (capped at 0.03 so loud fans don't brick detection)
+      this.noiseFloor = Math.min(0.03, this.noiseFloor * 0.94 + rms * 0.06);
       this.preBuffer.push(chunk);
       if (this.preBuffer.length > this.preBufferChunks) {
         this.preBuffer.shift();
@@ -209,6 +209,7 @@ export interface CommandBufferOptions {
   speechStartTimeoutChunks?: number;
   trailingSilenceChunks?: number;
   minSpeechChunks?: number;
+  minConsecutiveSpeechChunks?: number;
   speechRmsThreshold?: number;
 }
 
@@ -226,25 +227,29 @@ export class CommandBuffer {
   private readonly speechStartTimeoutChunks: number;
   private readonly trailingSilenceChunks: number;
   private readonly minSpeechChunks: number;
+  private readonly minConsecutiveSpeechChunks: number;
   private readonly baseThreshold: number;
 
   private chunks: Float32Array[] = [];
   private speechStarted = false;
   private speechChunksCount = 0;
+  private currentConsecutiveSpeech = 0;
+  private maxConsecutiveSpeech = 0;
   private silentChunksCount = 0;
-  private threshold = 0.014;
+  private threshold = 0.024;
 
   constructor(options?: CommandBufferOptions) {
     this.maxChunks = options?.maxChunks ?? 81; // ~6.48s
     this.speechStartTimeoutChunks = options?.speechStartTimeoutChunks ?? 32; // ~2.56s
     this.trailingSilenceChunks = options?.trailingSilenceChunks ?? 11; // ~0.88s
-    this.minSpeechChunks = options?.minSpeechChunks ?? 4; // ~0.32s
-    this.baseThreshold = options?.speechRmsThreshold ?? 0.014;
+    this.minSpeechChunks = options?.minSpeechChunks ?? 5; // ~0.40s total
+    this.minConsecutiveSpeechChunks = options?.minConsecutiveSpeechChunks ?? 3; // ~0.24s contiguous
+    this.baseThreshold = options?.speechRmsThreshold ?? 0.024;
   }
 
   public start(ambientNoiseFloor = 0.004): void {
     this.reset();
-    this.threshold = Math.max(this.baseThreshold, ambientNoiseFloor * 2.4);
+    this.threshold = Math.max(this.baseThreshold, ambientNoiseFloor * 2.5);
   }
 
   public push(chunk: Float32Array): CommandPushResult {
@@ -255,10 +260,19 @@ export class CommandBuffer {
     if (isSpeech) {
       this.speechStarted = true;
       this.speechChunksCount++;
+      this.currentConsecutiveSpeech++;
+      if (this.currentConsecutiveSpeech > this.maxConsecutiveSpeech) {
+        this.maxConsecutiveSpeech = this.currentConsecutiveSpeech;
+      }
       this.silentChunksCount = 0;
     } else {
+      this.currentConsecutiveSpeech = 0;
       this.silentChunksCount++;
     }
+
+    const hasValidSpeech =
+      this.speechChunksCount >= this.minSpeechChunks &&
+      this.maxConsecutiveSpeech >= this.minConsecutiveSpeechChunks;
 
     if (!this.speechStarted && this.chunks.length >= this.speechStartTimeoutChunks) {
       this.reset();
@@ -267,7 +281,7 @@ export class CommandBuffer {
 
     if (
       this.speechStarted &&
-      this.speechChunksCount >= this.minSpeechChunks &&
+      hasValidSpeech &&
       this.silentChunksCount >= this.trailingSilenceChunks
     ) {
       const pcm = this.concatChunks();
@@ -276,7 +290,7 @@ export class CommandBuffer {
     }
 
     if (this.chunks.length >= this.maxChunks) {
-      if (this.speechChunksCount < this.minSpeechChunks) {
+      if (!hasValidSpeech) {
         this.reset();
         return { status: "cancelled_no_speech" };
       }
@@ -302,6 +316,8 @@ export class CommandBuffer {
     this.chunks = [];
     this.speechStarted = false;
     this.speechChunksCount = 0;
+    this.currentConsecutiveSpeech = 0;
+    this.maxConsecutiveSpeech = 0;
     this.silentChunksCount = 0;
   }
 
