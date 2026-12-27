@@ -13,9 +13,15 @@ export interface SearchTrackResult {
   id: string;
   title: string;
   artist: string;
+  artistId?: string;
   duration: number; // seconds
   thumbnail: string;
   uri: string;
+}
+
+export interface ArtistSong extends SearchTrackResult {
+  plays?: string;
+  album?: string;
 }
 
 export interface ArtistSearchResult {
@@ -32,6 +38,7 @@ export interface PlaylistSearchResult {
   itemCount: string;
   thumbnail: string;
   isAlbum: boolean;
+  year?: string;
 }
 
 export interface BrowseSearchResult {
@@ -45,8 +52,20 @@ export interface ArtistProfile {
   name: string;
   thumbnail: string;
   description: string;
-  topSongs: SearchTrackResult[];
+  subscribers?: string;
+  allSongsPlaylistId?: string;
+  hasMoreSongs?: boolean;
+  topSongs: ArtistSong[];
   albums: PlaylistSearchResult[];
+  singles?: PlaylistSearchResult[];
+  videos?: ArtistSong[];
+  playlists?: PlaylistSearchResult[];
+  relatedArtists?: ArtistSearchResult[];
+}
+
+export interface ResolvedArtist {
+  id: string;
+  name: string;
 }
 
 export interface PlaylistDetails {
@@ -307,6 +326,19 @@ export interface ClientToServerEvents {
   "browse:artist": (
     artistId: string,
     callback: (profile: ArtistProfile | null) => void
+  ) => void;
+  "browse:artistAllSongs": (
+    payload: { playlistId: string },
+    callback: (songs: ArtistSong[]) => void
+  ) => void;
+  "browse:resolveArtist": (
+    payload: {
+      artist?: string;
+      artistId?: string;
+      title?: string;
+      uri?: string;
+    },
+    callback: (artist: ResolvedArtist | null) => void
   ) => void;
   "browse:playlist": (
     payload: { idOrUrl: string; isAlbum?: boolean },

@@ -3,6 +3,7 @@ import { socket } from "../socket";
 import type {
   ActivityNotice,
   ArtistProfile,
+  ArtistSong,
   AudioFilterPreset,
   BrowseSearchResult,
   CaseTrackItem,
@@ -18,6 +19,7 @@ import type {
   LyricsResult,
   PlayerState,
   PlaylistDetails,
+  ResolvedArtist,
   SavedPlaylist,
   SearchResult,
 } from "../types";
@@ -369,8 +371,72 @@ export function useSocket(pin: string | null, nickname: string) {
   const getArtistProfile = useCallback(
     (artistId: string): Promise<ArtistProfile | null> => {
       return new Promise((resolve) => {
+        let settled = false;
+        const timer = window.setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            resolve(null);
+          }
+        }, 12000);
         socket.emit("browse:artist", artistId, (profile) => {
-          resolve(profile ?? null);
+          if (!settled) {
+            settled = true;
+            window.clearTimeout(timer);
+            resolve(profile ?? null);
+          }
+        });
+      });
+    },
+    []
+  );
+
+  const getAllArtistSongs = useCallback(
+    (playlistId: string): Promise<ArtistSong[]> => {
+      return new Promise((resolve) => {
+        if (!playlistId) {
+          resolve([]);
+          return;
+        }
+        let settled = false;
+        const timer = window.setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            resolve([]);
+          }
+        }, 15000);
+        socket.emit("browse:artistAllSongs", { playlistId }, (songs) => {
+          if (!settled) {
+            settled = true;
+            window.clearTimeout(timer);
+            resolve(Array.isArray(songs) ? songs : []);
+          }
+        });
+      });
+    },
+    []
+  );
+
+  const resolveArtist = useCallback(
+    (payload: {
+      artist?: string;
+      artistId?: string;
+      title?: string;
+      uri?: string;
+    }): Promise<ResolvedArtist | null> => {
+      return new Promise((resolve) => {
+        let settled = false;
+        const timer = window.setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            resolve(null);
+          }
+        }, 10000);
+        socket.emit("browse:resolveArtist", payload, (artist) => {
+          if (!settled) {
+            settled = true;
+            window.clearTimeout(timer);
+            resolve(artist ?? null);
+          }
         });
       });
     },
@@ -580,6 +646,8 @@ export function useSocket(pin: string | null, nickname: string) {
     search,
     browseSearch,
     getArtistProfile,
+    getAllArtistSongs,
+    resolveArtist,
     getPlaylistDetails,
     getExploreFeed,
     getCasePool,

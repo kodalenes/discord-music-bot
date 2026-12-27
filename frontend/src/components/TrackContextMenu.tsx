@@ -20,6 +20,7 @@ import {
   Plus,
   ThumbsDown,
   Trash2,
+  User,
 } from "lucide-react";
 import type {
   CustomPlaylist,
@@ -34,6 +35,7 @@ export interface ContextTrackInput {
   id?: string;
   title: string;
   artist: string;
+  artistId?: string;
   thumbnail?: string;
   uri: string;
   duration?: number;
@@ -102,6 +104,7 @@ interface TrackMenuProviderProps {
   ) => Promise<void>;
   onRemoveFromCustomPlaylist: (playlistId: string, trackId: string) => void;
   onRemoveFromQueue: (trackId: string) => void;
+  onGoToArtist?: (track: ContextTrackInput) => void;
 }
 
 export function TrackMenuProvider({
@@ -118,6 +121,7 @@ export function TrackMenuProvider({
   onCreateCustomPlaylistWithTrack,
   onRemoveFromCustomPlaylist,
   onRemoveFromQueue,
+  onGoToArtist,
 }: TrackMenuProviderProps) {
   const [menu, setMenu] = useState<ActiveMenuState | null>(null);
   const [showPlaylistPicker, setShowPlaylistPicker] = useState(false);
@@ -143,7 +147,7 @@ export function TrackMenuProvider({
       e.stopPropagation();
 
       const menuW = 256;
-      const menuH = 380;
+      const menuH = 430;
       const x = Math.min(e.clientX, Math.max(8, window.innerWidth - menuW - 12));
       const y = Math.min(e.clientY, Math.max(8, window.innerHeight - menuH - 12));
 
@@ -180,6 +184,15 @@ export function TrackMenuProvider({
 
   const liked = menu ? isTrackLiked(likedTracks, menu.track) : false;
   const disliked = menu ? isTrackDisliked(dislikedTracks, menu.track) : false;
+  const canGoToArtist = Boolean(
+    onGoToArtist &&
+      menu &&
+      (menu.track.artistId ||
+        (menu.track.artist &&
+          menu.track.artist.trim().toLowerCase() !== "unknown artist" &&
+          menu.track.artist.trim().toLowerCase() !== "youtube music") ||
+        menu.track.uri)
+  );
 
   const toPlaylistPayload = (
     t: ContextTrackInput
@@ -222,9 +235,22 @@ export function TrackMenuProvider({
               <p className="text-xs font-semibold text-white truncate">
                 {menu.track.title}
               </p>
-              <p className="text-[11px] text-neutral-400 truncate">
-                {menu.track.artist}
-              </p>
+              {canGoToArtist ? (
+                <button
+                  onClick={() => {
+                    onGoToArtist?.(menu.track);
+                    closeMenu();
+                  }}
+                  className="text-[11px] text-neutral-400 hover:text-rose-300 hover:underline truncate block max-w-full text-left cursor-pointer transition-colors"
+                  title="Sanatçıya Git"
+                >
+                  {menu.track.artist}
+                </button>
+              ) : (
+                <p className="text-[11px] text-neutral-400 truncate">
+                  {menu.track.artist}
+                </p>
+              )}
             </div>
           </div>
 
@@ -268,6 +294,27 @@ export function TrackMenuProvider({
 
               <div className="h-px bg-white/10 my-1" />
             </>
+          )}
+
+          {/* Go to Artist */}
+          {canGoToArtist && (
+            <button
+              onClick={() => {
+                if (menu) onGoToArtist?.(menu.track);
+                closeMenu();
+              }}
+              className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-medium text-neutral-200 hover:bg-white/10 hover:text-white transition-colors cursor-pointer btn-tactile"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <User className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+                <span>Sanatçıya Git</span>
+              </span>
+              {menu.track.artist && (
+                <span className="text-[10px] text-neutral-500 truncate max-w-[92px]">
+                  {menu.track.artist}
+                </span>
+              )}
+            </button>
           )}
 
           {/* Like */}

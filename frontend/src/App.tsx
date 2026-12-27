@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import {
   Wifi,
   WifiOff,
@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { PinModal } from "./components/PinModal";
 import { SearchBar } from "./components/SearchBar";
+import { VoiceAssistantControl } from "./components/VoiceAssistantControl";
 import { Queue } from "./components/Queue";
 import { PlayerBar } from "./components/PlayerBar";
 import { FullPlayer } from "./components/FullPlayer";
@@ -33,7 +34,7 @@ import { LikedTracksView } from "./components/LikedTracksView";
 import { AudioStudioModal } from "./components/AudioStudioModal";
 import { CaseOpeningModal } from "./components/CaseOpeningModal";
 import { CustomPlaylistView } from "./components/CustomPlaylistView";
-import { TrackMenuProvider } from "./components/TrackContextMenu";
+import { TrackMenuProvider, type ContextTrackInput } from "./components/TrackContextMenu";
 import {
   ActionFeedbackProvider,
   useActionFeedback,
@@ -75,6 +76,11 @@ export default function App() {
     null
   );
   const [isLoadingArtist, setIsLoadingArtist] = useState(false);
+  const [isLoadingMoreArtistSongs, setIsLoadingMoreArtistSongs] =
+    useState(false);
+  const [resolvingArtistLabel, setResolvingArtistLabel] = useState<
+    string | null
+  >(null);
   const [playlistDetails, setPlaylistDetails] =
     useState<PlaylistDetails | null>(null);
   const [isLoadingPlaylist, setIsLoadingPlaylist] = useState(false);
@@ -104,6 +110,10 @@ export default function App() {
         setArtistProfile={setArtistProfile}
         isLoadingArtist={isLoadingArtist}
         setIsLoadingArtist={setIsLoadingArtist}
+        isLoadingMoreArtistSongs={isLoadingMoreArtistSongs}
+        setIsLoadingMoreArtistSongs={setIsLoadingMoreArtistSongs}
+        resolvingArtistLabel={resolvingArtistLabel}
+        setResolvingArtistLabel={setResolvingArtistLabel}
         playlistDetails={playlistDetails}
         setPlaylistDetails={setPlaylistDetails}
         isLoadingPlaylist={isLoadingPlaylist}
@@ -139,6 +149,10 @@ interface AppShellProps {
   setArtistProfile: React.Dispatch<React.SetStateAction<ArtistProfile | null>>;
   isLoadingArtist: boolean;
   setIsLoadingArtist: React.Dispatch<React.SetStateAction<boolean>>;
+  isLoadingMoreArtistSongs: boolean;
+  setIsLoadingMoreArtistSongs: React.Dispatch<React.SetStateAction<boolean>>;
+  resolvingArtistLabel: string | null;
+  setResolvingArtistLabel: React.Dispatch<React.SetStateAction<string | null>>;
   playlistDetails: PlaylistDetails | null;
   setPlaylistDetails: React.Dispatch<
     React.SetStateAction<PlaylistDetails | null>
@@ -173,6 +187,10 @@ function AppShell({
   setArtistProfile,
   isLoadingArtist,
   setIsLoadingArtist,
+  isLoadingMoreArtistSongs,
+  setIsLoadingMoreArtistSongs,
+  resolvingArtistLabel,
+  setResolvingArtistLabel,
   playlistDetails,
   setPlaylistDetails,
   isLoadingPlaylist,
@@ -210,6 +228,8 @@ function AppShell({
     clearError,
     browseSearch,
     getArtistProfile,
+    getAllArtistSongs,
+    resolveArtist,
     getPlaylistDetails,
     getExploreFeed,
     getCasePool,
@@ -401,21 +421,112 @@ function AppShell({
     [createCustomPlaylist, navigateTo]
   );
 
+  const artistRequestIdRef = useRef(0);
+
   const handleOpenArtist = useCallback(
     async (artistId: string, pushHistory = true) => {
+      const requestId = ++artistRequestIdRef.current;
       const nextView: ActiveView = { kind: "artist", artistId };
       if (pushHistory) {
         navigateTo(nextView, false);
       } else {
         setView(nextView);
       }
+      setResolvingArtistLabel(null);
       setArtistProfile(null);
       setIsLoadingArtist(true);
+      setIsLoadingMoreArtistSongs(false);
+
       const profile = await getArtistProfile(artistId);
+      if (artistRequestIdRef.current !== requestId) return;
+
       setArtistProfile(profile);
       setIsLoadingArtist(false);
+
+      if (profile?.hasMoreSongs && profile.allSongsPlaylistId) {
+        setIsLoadingMoreArtistSongs(true);
+        const allSongs = await getAllArtistSongs(profile.allSongsPlaylistId);
+        if (artistRequestIdRef.current !== requestId) return;
+
+        if (allSongs.length > 0) {
+          setArtistProfile((prev) => {
+            if (!prev || prev.id !== profile.id) return prev;
+            const seen = new Set<string>();
+            const merged = [...prev.topSongs, ...allSongs].filter((s) => {
+              if (seen.has(s.id)) return false;
+              seen.add(s.id);
+              return true;
+            });
+            return {
+              ...prev,
+              topSongs: merged,
+              hasMoreSongs: false,
+            };
+          });
+        }
+        setIsLoadingMoreArtistSongs(false);
+      }
     },
-    [getArtistProfile, navigateTo]
+    [
+      getArtistProfile,
+      getAllArtistSongs,
+      navigateTo,
+      setArtistProfile,
+      setIsLoadingArtist,
+      setIsLoadingMoreArtistSongs,
+      setResolvingArtistLabel,
+    ]
+  );
+
+  const handleGoToArtist = useCallback(
+    async (track: ContextTrackInput) => {
+      if (track.artistId && track.artistId.startsWith("UC")) {
+        void handleOpenArtist(track.artistId, true);
+        return;
+      }
+
+      const requestId = ++artistRequestIdRef.current;
+      const label = track.artist?.trim() || track.title?.trim() || "Sanatçı";
+      const pendingView: ActiveView = {
+        kind: "artist",
+        artistId: `resolve:${encodeURIComponent(label)}`,
+      };
+      navigateTo(pendingView, false);
+      setArtistProfile(null);
+      setResolvingArtistLabel(label);
+      setIsLoadingArtist(true);
+      setIsLoadingMoreArtistSongs(false);
+
+      const resolved = await resolveArtist({
+        artist: track.artist,
+        artistId: track.artistId,
+        title: track.title,
+        uri: track.uri,
+      });
+      if (artistRequestIdRef.current !== requestId) return;
+
+      if (!resolved) {
+        setIsLoadingArtist(false);
+        return;
+      }
+
+      const finalView: ActiveView = { kind: "artist", artistId: resolved.id };
+      window.history.replaceState(
+        { view: finalView, fullPlayer: false },
+        "",
+        `#artist/${resolved.id}`
+      );
+      void handleOpenArtist(resolved.id, false);
+    },
+    [
+      handleOpenArtist,
+      navigateTo,
+      resolveArtist,
+      setArtistProfile,
+      setIsLoadingArtist,
+      setIsLoadingMoreArtistSongs,
+      setResolvingArtistLabel,
+    ]
   );
 
   const handleOpenPlaylist = useCallback(
@@ -458,7 +569,9 @@ function AppShell({
       setIsFullPlayerOpen(Boolean(state.fullPlayer));
       const target = state.view;
       if (target.kind === "artist") {
-        void handleOpenArtist(target.artistId, false);
+        if (!target.artistId.startsWith("resolve:")) {
+          void handleOpenArtist(target.artistId, false);
+        }
       } else if (target.kind === "playlist") {
         void handleOpenPlaylist(target.idOrUrl, target.isAlbum, false);
       } else if (target.kind === "explore") {
@@ -656,6 +769,7 @@ function AppShell({
       }}
       onRemoveFromCustomPlaylist={removeTrackFromCustomPlaylist}
       onRemoveFromQueue={removeTrack}
+      onGoToArtist={(track) => void handleGoToArtist(track)}
     >
       <div className="relative min-h-screen bg-[#060608] text-[#F5F4F0] flex selection:bg-rose-500/30 selection:text-white overflow-x-clip">
         {/* Ambient Cover-Harmonized Stage Wash */}
@@ -910,8 +1024,9 @@ function AppShell({
                 />
               </div>
 
-              {/* Right Quick Status / Mobile Actions */}
+              {/* Right Quick Status / Voice / Mobile Actions */}
               <div className="flex items-center gap-2 shrink-0 relative">
+                <VoiceAssistantControl pin={pin} nickname={nickname} />
                 {playerState.currentTrack && (
                   <button
                     onClick={() => navigateTo(view, true)}
@@ -1164,13 +1279,17 @@ function AppShell({
                 <ArtistView
                   profile={artistProfile}
                   isLoading={isLoadingArtist}
+                  isLoadingMoreSongs={isLoadingMoreArtistSongs}
+                  resolvingLabel={resolvingArtistLabel}
                   onBack={() => window.history.back()}
                   onAddTrack={(uri) => addTrack({ uri })}
+                  onPlayNext={(uri) => playNextTrack({ uri })}
                   onAddAll={(uris) => void addTracks(uris)}
                   onPlayNow={(uri) => void playNow({ uri })}
                   onOpenPlaylist={(id, isAlbum) =>
                     void handleOpenPlaylist(id, isAlbum)
                   }
+                  onOpenArtist={(artistId) => void handleOpenArtist(artistId)}
                 />
               )}
 

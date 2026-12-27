@@ -19,5 +19,6 @@ logs/
 plugins/
 infra/bin/
 backend/data/
+backend/voice-models/
 *.jar
 *.exe

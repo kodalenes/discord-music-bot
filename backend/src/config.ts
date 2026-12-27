@@ -31,4 +31,11 @@ export const config = {
   },
   appAccessPin: requireEnv("APP_ACCESS_PIN"),
   lastfmApiKey: process.env.LASTFM_API_KEY?.trim() || "",
+  voice: {
+    groqApiKey: process.env.GROQ_API_KEY?.trim() || "",
+    wakeWordLabel: process.env.VOICE_WAKE_WORD_LABEL?.trim() || "Hey Batman",
+    keywordFile: process.env.VOICE_KEYWORD_FILE?.trim() || "hey_batman.onnx",
+    modelsDir: path.resolve(__dirname, "../voice-models"),
+    dedupCooldownMs: 2500,
+  },
 } as const;

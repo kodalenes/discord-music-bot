@@ -9,6 +9,8 @@ import { DislikedTracksStore } from "./music/DislikedTracksStore.js";
 import { LikedTracksStore } from "./music/LikedTracksStore.js";
 import { SavedPlaylistsStore } from "./music/SavedPlaylistsStore.js";
 import { YoutubeBrowseService } from "./music/YoutubeBrowseService.js";
+import { VoiceService } from "./voice/VoiceService.js";
+import { registerVoiceRoutes } from "./voice/registerVoiceRoutes.js";
 import type {
   ClientToServerEvents,
   ListeningStats,
@@ -40,6 +42,7 @@ export function createServer(getMusicManager: () => MusicManager): AppServer {
     cors({
       origin: [...config.corsOrigins],
       credentials: true,
+      allowedHeaders: ["Content-Type", "x-access-pin", "x-user-nickname"],
     })
   );
   app.use(express.json());
@@ -98,6 +101,13 @@ export function createServer(getMusicManager: () => MusicManager): AppServer {
       timestamp: Date.now(),
     });
   };
+
+  const voiceService = new VoiceService({
+    getMusicManager,
+    emitActivity,
+    voiceConfig: config.voice,
+  });
+  registerVoiceRoutes(app, voiceService, config.appAccessPin);
 
   io.on("connection", (socket: TypedSocket) => {
     const rawNick =
@@ -373,6 +383,30 @@ export function createServer(getMusicManager: () => MusicManager): AppServer {
           err instanceof Error ? err.message : "Failed to load artist.";
         console.error("[Socket.io] browse:artist error:", message);
         socket.emit("error", { message });
+        callback(null);
+      }
+    });
+
+    socket.on("browse:artistAllSongs", async (payload, callback) => {
+      try {
+        const songs = await browseService.getAllArtistSongs(payload.playlistId);
+        callback(songs);
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : "Failed to load artist songs.";
+        console.error("[Socket.io] browse:artistAllSongs error:", message);
+        callback([]);
+      }
+    });
+
+    socket.on("browse:resolveArtist", async (payload, callback) => {
+      try {
+        const resolved = await browseService.resolveArtist(payload);
+        callback(resolved);
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : "Failed to resolve artist.";
+        console.error("[Socket.io] browse:resolveArtist error:", message);
         callback(null);
       }
     });
