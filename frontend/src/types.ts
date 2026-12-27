@@ -486,6 +486,7 @@ export interface VoiceConfigResponse {
   enabled: boolean;
   wakeWordReady: boolean;
   wakeWordLabel: string;
+  wakeWordLabels?: string[];
   configuredWakeWordLabel: string;
   keywordModelFile: string;
   missingCustomModel: boolean;
@@ -495,6 +496,7 @@ export interface VoiceConfigResponse {
     melspectrogram: VoiceModelAsset | null;
     embedding: VoiceModelAsset | null;
     keyword: VoiceModelAsset | null;
+    keywords?: VoiceModelAsset[];
   };
 }
 

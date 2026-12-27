@@ -63,8 +63,13 @@ export function VoiceAssistantControl({
     return () => document.removeEventListener("mousedown", onMouseDown);
   }, [isOpen, fetchConfigLight, refreshDevices]);
 
-  const wakeLabel = config?.wakeWordLabel || "Batman";
-  const shortLabel = wakeLabel.replace(/^(hey|ey)\s+/i, "") || "Sesli";
+  const activeLabels =
+    config?.wakeWordLabels && config.wakeWordLabels.length > 0
+      ? config.wakeWordLabels
+      : [config?.wakeWordLabel || "Batman"];
+  const wakeLabel = activeLabels.join(" / ");
+  const shortLabel =
+    (activeLabels[0] || "Batman").replace(/^(hey|ey)\s+/i, "") || "Sesli";
 
   const isArmed =
     status === "listening" || status === "capturing" || status === "processing";

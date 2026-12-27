@@ -517,4 +517,57 @@ describe("VoiceEngine lifecycle", () => {
     await engine.stop();
     assert.equal(oscDisconnected, 0);
   });
+
+  it("loads and initializes multiple wake-word keyword models simultaneously (Batman + Jarvis)", async () => {
+    const env = createFakeAudioEnv();
+    const cfg = makeVoiceConfig();
+    cfg.missingCustomModel = false;
+    cfg.wakeWordLabel = "Hey Batman";
+    cfg.wakeWordLabels = ["Hey Batman", "Hey Jarvis"];
+    cfg.models.keywords = [
+      { filename: "hey_batman.onnx", url: "/api/voice/models/hey_batman.onnx", etag: '"b"' },
+      { filename: "hey_jarvis_v0.1.onnx", url: "/api/voice/models/hey_jarvis_v0.1.onnx", etag: '"j"' },
+    ];
+
+    let initMsg: { keywordBuffers?: Array<{ label: string }> } | null = null;
+    const engine = new VoiceEngine({
+      apiUrl: "http://localhost:3001",
+      pin: "1234",
+      nickname: "m0dY",
+      threshold: 0.65,
+      callbacks: {
+        onStatusChange: () => {},
+        onResult: () => {},
+        onError: (e) => assert.fail(`Unexpected error: ${e}`),
+      },
+      deps: {
+        fetchImpl: async (input) =>
+          String(input).includes("/api/voice/config")
+            ? new Response(JSON.stringify(cfg), { status: 200 })
+            : new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 }),
+        getUserMedia: async () => env.fakeStream,
+        createAudioContext: env.createAudioContext,
+        createWorker: () => {
+          const w = env.createWorker();
+          const origPost = w.postMessage.bind(w);
+          w.postMessage = (msg: { type?: string; keywordBuffers?: Array<{ label: string }> }) => {
+            if (msg?.type === "init") initMsg = msg;
+            origPost(msg);
+          };
+          return w;
+        },
+        createWorkletNode: env.createWorkletNode,
+        getWorkletUrl: async () => "mock-worklet.js",
+        cachesImpl: null,
+      },
+    });
+
+    await engine.start();
+    assert.ok(initMsg);
+    const labels = (initMsg as { keywordBuffers?: Array<{ label: string }> }).keywordBuffers?.map(
+      (k) => k.label
+    );
+    assert.deepEqual(labels, ["Hey Batman", "Hey Jarvis"]);
+    await engine.stop();
+  });
 });

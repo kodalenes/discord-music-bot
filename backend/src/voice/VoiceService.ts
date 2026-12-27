@@ -133,10 +133,23 @@ export class VoiceService {
     const activeLabel =
       customAsset !== null ? configuredLabel : DEFAULT_KEYWORD_LABEL;
 
+    // Activate BOTH custom wake word (e.g. Hey Batman) and built-in Hey Jarvis simultaneously
+    const keywords: VoiceModelAsset[] = [];
+    const wakeWordLabels: string[] = [];
+    if (customAsset) {
+      keywords.push(customAsset);
+      wakeWordLabels.push(configuredLabel);
+    }
+    if (defaultAsset && defaultAsset.filename !== customAsset?.filename) {
+      keywords.push(defaultAsset);
+      wakeWordLabels.push(DEFAULT_KEYWORD_LABEL);
+    }
+
     return {
       enabled: Boolean(this.voiceConfig.groqApiKey),
       wakeWordReady: Boolean(mel && emb && activeKeyword),
       wakeWordLabel: activeLabel,
+      wakeWordLabels,
       configuredWakeWordLabel: configuredLabel,
       keywordModelFile: activeKeyword?.filename ?? configuredFile,
       missingCustomModel,
@@ -146,6 +159,7 @@ export class VoiceService {
         melspectrogram: mel,
         embedding: emb,
         keyword: activeKeyword,
+        keywords,
       },
     };
   }

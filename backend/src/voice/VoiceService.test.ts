@@ -120,6 +120,12 @@ describe("VoiceService", () => {
     assert.equal(cfg2.wakeWordLabel, "Hey Batman");
     assert.equal(cfg2.missingCustomModel, false);
     assert.equal(cfg2.keywordModelFile, "hey_batman.onnx");
+    assert.deepEqual(
+      cfg2.wakeWordLabels,
+      ["Hey Batman", "Hey Jarvis"],
+      "Should activate both custom and default wake words when both .onnx files exist"
+    );
+    assert.equal(cfg2.models.keywords?.length, 2);
   });
 
   it("blocks path traversal in resolveModelFile (Review Focus #3)", () => {

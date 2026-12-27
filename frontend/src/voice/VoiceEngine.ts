@@ -272,12 +272,21 @@ export class VoiceEngine {
         ...(this.deviceId ? { deviceId: { ideal: this.deviceId } } : {}),
       };
 
-      // Fetch models and request microphone in parallel
-      const [stream, melBuf, embBuf, kwBuf] = await Promise.all([
+      const keywordAssets =
+        cfg.models.keywords && cfg.models.keywords.length > 0
+          ? cfg.models.keywords
+          : [cfg.models.keyword];
+      const keywordLabels =
+        cfg.wakeWordLabels && cfg.wakeWordLabels.length === keywordAssets.length
+          ? cfg.wakeWordLabels
+          : keywordAssets.map((a) => a.filename);
+
+      // Fetch shared models, all active keyword models, and request microphone in parallel
+      const [stream, melBuf, embBuf, ...kwBufs] = await Promise.all([
         this.deps.getUserMedia({ audio: audioConstraints, video: false }),
         this.fetchModelBuffer(cfg.models.melspectrogram),
         this.fetchModelBuffer(cfg.models.embedding),
-        this.fetchModelBuffer(cfg.models.keyword),
+        ...keywordAssets.map((asset) => this.fetchModelBuffer(asset)),
       ]);
 
       // Race check: user toggled OFF while awaiting mic/models -> stop late stream immediately!
@@ -292,6 +301,11 @@ export class VoiceEngine {
 
       const worker = this.deps.createWorker();
       this.worker = worker;
+
+      const keywordBuffers = kwBufs.map((buffer, i) => ({
+        label: keywordLabels[i] ?? `wake-${i}`,
+        buffer,
+      }));
 
       await new Promise<void>((resolve, reject) => {
         let settled = false;
@@ -327,10 +341,10 @@ export class VoiceEngine {
             type: "init",
             melBuffer: melBuf,
             embBuffer: embBuf,
-            keywordBuffer: kwBuf,
+            keywordBuffers,
             threshold: this.threshold,
           },
-          [melBuf, embBuf, kwBuf]
+          [melBuf, embBuf, ...kwBufs]
         );
       });
 

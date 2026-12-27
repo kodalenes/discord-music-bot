@@ -9,12 +9,18 @@ import {
   transformMelOutput,
 } from "./audioMath";
 
+interface KeywordBufferItem {
+  label: string;
+  buffer: ArrayBuffer;
+}
+
 type InboundWorkerMessage =
   | {
       type: "init";
       melBuffer: ArrayBuffer;
       embBuffer: ArrayBuffer;
-      keywordBuffer: ArrayBuffer;
+      keywordBuffer?: ArrayBuffer;
+      keywordBuffers?: KeywordBufferItem[];
       threshold: number;
     }
   | { type: "chunk"; buffer: ArrayBuffer }
@@ -24,7 +30,7 @@ type InboundWorkerMessage =
 
 type OutboundWorkerMessage =
   | { type: "ready" }
-  | { type: "detected"; score: number }
+  | { type: "detected"; score: number; label?: string }
   | { type: "error"; message: string };
 
 interface MinimalWorkerScope {
@@ -32,13 +38,18 @@ interface MinimalWorkerScope {
   postMessage: (msg: OutboundWorkerMessage) => void;
 }
 
+interface KeywordRunner {
+  label: string;
+  session: ort.InferenceSession;
+  consecutiveHits: number;
+}
+
 const workerScope = globalThis as unknown as MinimalWorkerScope;
 
 let melSession: ort.InferenceSession | null = null;
 let embSession: ort.InferenceSession | null = null;
-let kwSession: ort.InferenceSession | null = null;
-let threshold = 0.5;
-let consecutiveHits = 0;
+let kwRunners: KeywordRunner[] = [];
+let threshold = 0.65;
 let disposed = false;
 
 const featureBuffer = new OpenWakeWordFeatureBuffer();
@@ -46,13 +57,23 @@ const featureBuffer = new OpenWakeWordFeatureBuffer();
 // Queue incoming chunks sequentially so ONNX sessions never overlap
 let processingChain: Promise<void> = Promise.resolve();
 
+function resetAllCounters(): void {
+  featureBuffer.reset();
+  for (const r of kwRunners) {
+    r.consecutiveHits = 0;
+  }
+}
+
 async function releaseSessions(): Promise<void> {
-  const sessions = [melSession, embSession, kwSession];
+  const sessions: Array<ort.InferenceSession | null> = [
+    melSession,
+    embSession,
+    ...kwRunners.map((r) => r.session),
+  ];
   melSession = null;
   embSession = null;
-  kwSession = null;
+  kwRunners = [];
   featureBuffer.reset();
-  consecutiveHits = 0;
 
   for (const session of sessions) {
     if (session) {
@@ -68,7 +89,7 @@ async function releaseSessions(): Promise<void> {
 async function handleInit(
   melBuffer: ArrayBuffer,
   embBuffer: ArrayBuffer,
-  keywordBuffer: ArrayBuffer,
+  keywordItems: KeywordBufferItem[],
   initialThreshold: number
 ): Promise<void> {
   await releaseSessions();
@@ -86,25 +107,35 @@ async function handleInit(
     graphOptimizationLevel: "all",
   };
 
-  const [mel, emb, kw] = await Promise.all([
+  const [mel, emb, ...kwSessions] = await Promise.all([
     ort.InferenceSession.create(new Uint8Array(melBuffer), sessionOptions),
     ort.InferenceSession.create(new Uint8Array(embBuffer), sessionOptions),
-    ort.InferenceSession.create(new Uint8Array(keywordBuffer), sessionOptions),
+    ...keywordItems.map((item) =>
+      ort.InferenceSession.create(new Uint8Array(item.buffer), sessionOptions)
+    ),
   ]);
 
   if (disposed) {
-    await Promise.allSettled([mel.release(), emb.release(), kw.release()]);
+    await Promise.allSettled([
+      mel.release(),
+      emb.release(),
+      ...kwSessions.map((s) => s.release()),
+    ]);
     return;
   }
 
   melSession = mel;
   embSession = emb;
-  kwSession = kw;
+  kwRunners = kwSessions.map((session, i) => ({
+    label: keywordItems[i]?.label ?? `wake-${i}`,
+    session,
+    consecutiveHits: 0,
+  }));
   workerScope.postMessage({ type: "ready" });
 }
 
 async function handleChunk(buffer: ArrayBuffer): Promise<void> {
-  if (disposed || !melSession || !embSession || !kwSession) {
+  if (disposed || !melSession || !embSession || kwRunners.length === 0) {
     return;
   }
 
@@ -141,32 +172,37 @@ async function handleChunk(buffer: ArrayBuffer): Promise<void> {
   const embWindow = featureBuffer.pushEmbedding(embData);
   if (!embWindow) return;
 
-  const kwInputName = kwSession.inputNames[0];
-  const kwOutputName = kwSession.outputNames[0];
-  if (!kwInputName || !kwOutputName) return;
-
+  // Shared mel/embedding computed ONCE; evaluate every lightweight keyword classifier head
   const kwTensor = new ort.Tensor("float32", embWindow, [
     1,
     OWW_EMBEDDING_WINDOW,
     OWW_EMBEDDING_DIM,
   ]);
-  const kwOut = await kwSession.run({ [kwInputName]: kwTensor });
-  const scoreData = kwOut[kwOutputName]?.data;
-  const score =
-    scoreData instanceof Float32Array && scoreData.length > 0
-      ? (scoreData[0] ?? 0)
-      : 0;
 
-  if (score >= threshold) {
-    consecutiveHits++;
-    // Always require >= 2 consecutive frames (160ms+) to eliminate single-frame ambient spikes
-    if (consecutiveHits >= 2) {
-      consecutiveHits = 0;
-      featureBuffer.reset();
-      workerScope.postMessage({ type: "detected", score });
+  for (const runner of kwRunners) {
+    const kwInputName = runner.session.inputNames[0];
+    const kwOutputName = runner.session.outputNames[0];
+    if (!kwInputName || !kwOutputName) continue;
+
+    const kwOut = await runner.session.run({ [kwInputName]: kwTensor });
+    const scoreData = kwOut[kwOutputName]?.data;
+    const score =
+      scoreData instanceof Float32Array && scoreData.length > 0
+        ? (scoreData[0] ?? 0)
+        : 0;
+
+    if (score >= threshold) {
+      runner.consecutiveHits++;
+      // Always require >= 2 consecutive frames (160ms+) to eliminate single-frame ambient spikes
+      if (runner.consecutiveHits >= 2) {
+        const label = runner.label;
+        resetAllCounters();
+        workerScope.postMessage({ type: "detected", score, label });
+        return;
+      }
+    } else {
+      runner.consecutiveHits = 0;
     }
-  } else {
-    consecutiveHits = 0;
   }
 }
 
@@ -180,8 +216,7 @@ workerScope.onmessage = (event: MessageEvent<InboundWorkerMessage>) => {
   }
 
   if (msg.type === "reset") {
-    featureBuffer.reset();
-    consecutiveHits = 0;
+    resetAllCounters();
     return;
   }
 
@@ -192,14 +227,15 @@ workerScope.onmessage = (event: MessageEvent<InboundWorkerMessage>) => {
   }
 
   if (msg.type === "init") {
+    const items: KeywordBufferItem[] =
+      msg.keywordBuffers && msg.keywordBuffers.length > 0
+        ? msg.keywordBuffers
+        : msg.keywordBuffer
+          ? [{ label: "default", buffer: msg.keywordBuffer }]
+          : [];
     processingChain = processingChain.then(async () => {
       try {
-        await handleInit(
-          msg.melBuffer,
-          msg.embBuffer,
-          msg.keywordBuffer,
-          msg.threshold
-        );
+        await handleInit(msg.melBuffer, msg.embBuffer, items, msg.threshold);
       } catch (err) {
         const message =
           err instanceof Error ? err.message : "ONNX wake-word init failed";
