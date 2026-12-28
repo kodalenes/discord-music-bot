@@ -118,6 +118,25 @@ export interface VoiceChannelInfo {
   listenerCount: number;
 }
 
+export interface SyncTickPayload {
+  trackId: string;
+  positionMs: number;
+  speed: number;
+  isPlaying: boolean;
+  voicePingMs: number;
+  serverTimestamp: number;
+}
+
+export interface VideoSyncSnapshot {
+  trackId: string | null;
+  positionMs: number;
+  receivedAt: number; // local client epoch ms
+  speed: number;
+  isPlaying: boolean;
+  voicePingMs: number;
+  rttMs: number;
+}
+
 export interface PlayerState {
   currentTrack: Track | null;
   queue: Track[];
@@ -128,6 +147,7 @@ export interface PlayerState {
   positionMs?: number; // milliseconds (for tight video sync)
   serverTimestamp?: number; // server epoch ms when sampled
   receivedAt?: number; // client local epoch ms when state:sync arrived (avoids clock skew)
+  voicePingMs?: number; // Discord voice gateway ping in ms
   volume: number; // 0 to 100
   loopMode: LoopMode;
   autoplay: boolean;
@@ -455,10 +475,12 @@ export interface ClientToServerEvents {
     callback?: (ack: ActionAck) => void
   ) => void;
   "browse:casePool": (callback: (items: CaseTrackItem[]) => void) => void;
+  "sync:ping": (callback: (serverTimestamp: number) => void) => void;
 }
 
 export interface ServerToClientEvents {
   "state:sync": (state: PlayerState) => void;
+  "sync:tick": (payload: SyncTickPayload) => void;
   "playlists:updated": (items: SavedPlaylist[]) => void;
   "customPlaylists:updated": (items: CustomPlaylist[]) => void;
   "likes:updated": (items: LikedTrack[]) => void;

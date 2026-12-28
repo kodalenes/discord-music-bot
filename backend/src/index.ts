@@ -12,13 +12,24 @@ async function main(): Promise<void> {
     },
     (stats) => {
       server.broadcastStats(stats);
+    },
+    (tick) => {
+      server.broadcastSyncTick(tick);
     }
   );
 
   await server.start();
   await manager.start();
 
-  // Periodic position sync while playing so connected clients stay accurate
+  // Lightweight high-frequency sync tick for Video Watch Party mode (every 1.5s while playing)
+  const syncTickInterval = setInterval(() => {
+    const tick = manager.getSyncTick();
+    if (tick && tick.isPlaying) {
+      server.broadcastSyncTick(tick);
+    }
+  }, 1500);
+
+  // Periodic full position sync while playing so connected clients stay accurate
   const syncInterval = setInterval(() => {
     const state = manager.getState();
     if (state.isPlaying) {
@@ -28,6 +39,7 @@ async function main(): Promise<void> {
 
   const shutdown = async (signal: string): Promise<void> => {
     console.log(`\n[System] Received ${signal}, shutting down gracefully...`);
+    clearInterval(syncTickInterval);
     clearInterval(syncInterval);
     await manager.destroy();
     await server.close();

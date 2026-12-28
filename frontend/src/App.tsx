@@ -219,6 +219,7 @@ function AppShell({
 
   const {
     playerState,
+    syncSnapshot,
     savedPlaylists,
     customPlaylists,
     likedTracks,
@@ -1206,6 +1207,7 @@ function AppShell({
               {view.kind === "video" && (
                 <VideoPlayerView
                   playerState={playerState}
+                  syncSnapshot={syncSnapshot}
                   onPlay={play}
                   onPause={pause}
                   onSkip={skip}

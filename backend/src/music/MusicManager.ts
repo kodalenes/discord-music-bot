@@ -27,6 +27,7 @@ import type {
   QueueTrack,
   ReorderPayload,
   SearchTrackResult,
+  SyncTickPayload,
   VoiceChannelInfo,
 } from "../types.js";
 import {
@@ -197,6 +198,9 @@ export class MusicManager {
   private dislikedVideoIds = new Set<string>();
   private trackStartTimestamp = 0;
   private pausedPositionMs = 0;
+  private lastLavalinkPositionMs: number | null = null;
+  private lastLavalinkUpdateAt = 0;
+  private voicePingMs = 0;
 
   private discordReady = false;
   private nodeReady = false;
@@ -206,13 +210,16 @@ export class MusicManager {
 
   private readonly onStateChange: (state: PlayerState) => void;
   private readonly onStatsChange?: (stats: ListeningStats) => void;
+  private readonly onSyncTick?: (payload: SyncTickPayload) => void;
 
   constructor(
     onStateChange: (state: PlayerState) => void,
-    onStatsChange?: (stats: ListeningStats) => void
+    onStatsChange?: (stats: ListeningStats) => void,
+    onSyncTick?: (payload: SyncTickPayload) => void
   ) {
     this.onStateChange = onStateChange;
     this.onStatsChange = onStatsChange;
+    this.onSyncTick = onSyncTick;
 
     this.client = new Client({
       intents: [
@@ -502,12 +509,34 @@ export class MusicManager {
       this.paused = false;
       this.trackStartTimestamp = Date.now();
       this.pausedPositionMs = 0;
+      this.lastLavalinkPositionMs = 0;
+      this.lastLavalinkUpdateAt = Date.now();
       this.sessionPlayCount += 1;
       if (this.currentTrack) {
         const updatedStats = this.statsStore.recordPlay(this.currentTrack);
         this.onStatsChange?.(updatedStats);
       }
       this.emitState();
+    });
+
+    player.on("update", (data) => {
+      if (typeof data.state?.ping === "number" && data.state.ping >= 0) {
+        this.voicePingMs = Math.round(data.state.ping);
+      }
+      if (!this.currentTrack) return;
+      if (typeof data.state?.position === "number" && Number.isFinite(data.state.position)) {
+        const pos = Math.max(0, data.state.position);
+        const maxMs =
+          this.currentTrack.duration > 0
+            ? this.currentTrack.duration * 1000
+            : Number.POSITIVE_INFINITY;
+        this.lastLavalinkPositionMs = Math.min(pos, maxMs);
+        this.lastLavalinkUpdateAt = Date.now();
+        if (this.paused) {
+          this.pausedPositionMs = this.lastLavalinkPositionMs;
+        }
+        this.emitSyncTick();
+      }
     });
 
     player.on("end", (reason) => {
@@ -744,6 +773,8 @@ export class MusicManager {
     this.paused = false;
     this.pausedPositionMs = 0;
     this.trackStartTimestamp = Date.now();
+    this.lastLavalinkPositionMs = 0;
+    this.lastLavalinkUpdateAt = Date.now();
     await player.playTrack({ track: { encoded: target.encoded } });
     this.emitState();
   }
@@ -764,6 +795,8 @@ export class MusicManager {
         this.paused = false;
         this.pausedPositionMs = 0;
         this.trackStartTimestamp = Date.now();
+        this.lastLavalinkPositionMs = 0;
+        this.lastLavalinkUpdateAt = Date.now();
         await player.playTrack({ track: { encoded: finished.encoded } });
         this.emitState();
         return;
@@ -815,6 +848,8 @@ export class MusicManager {
 
     if (!next) {
       this.trackStartTimestamp = 0;
+      this.lastLavalinkPositionMs = null;
+      this.lastLavalinkUpdateAt = 0;
       this.emitState();
       return;
     }
@@ -824,11 +859,15 @@ export class MusicManager {
       // Put track back at the front if voice connection is not ready yet
       this.queue.unshift(next);
       this.currentTrack = null;
+      this.lastLavalinkPositionMs = null;
+      this.lastLavalinkUpdateAt = 0;
       this.emitState();
       return;
     }
 
     this.trackStartTimestamp = Date.now();
+    this.lastLavalinkPositionMs = 0;
+    this.lastLavalinkUpdateAt = Date.now();
     await player.playTrack({ track: { encoded: next.encoded } });
     this.emitState();
   }
@@ -852,6 +891,8 @@ export class MusicManager {
     this.paused = false;
     this.pausedPositionMs = 0;
     this.trackStartTimestamp = Date.now();
+    this.lastLavalinkPositionMs = 0;
+    this.lastLavalinkUpdateAt = Date.now();
     await player.playTrack({ track: { encoded: prevTrack.encoded } });
     this.emitState();
   }
@@ -1035,13 +1076,18 @@ export class MusicManager {
     const nextPaused = !this.paused;
     if (nextPaused) {
       this.pausedPositionMs = this.getCurrentPositionMs();
+      this.lastLavalinkPositionMs = this.pausedPositionMs;
+      this.lastLavalinkUpdateAt = Date.now();
     } else {
       this.trackStartTimestamp = Date.now() - this.pausedPositionMs;
+      this.lastLavalinkPositionMs = this.pausedPositionMs;
+      this.lastLavalinkUpdateAt = Date.now();
     }
 
     await this.player.setPaused(nextPaused);
     this.paused = nextPaused;
     this.emitState();
+    this.emitSyncTick();
   }
 
   public async skip(): Promise<void> {
@@ -1066,7 +1112,10 @@ export class MusicManager {
     } else {
       this.trackStartTimestamp = Date.now() - positionMs;
     }
+    this.lastLavalinkPositionMs = positionMs;
+    this.lastLavalinkUpdateAt = Date.now();
     this.emitState();
+    this.emitSyncTick();
   }
 
   public async setVolume(volume: number): Promise<void> {
@@ -1127,9 +1176,39 @@ export class MusicManager {
   private getCurrentPositionMs(): number {
     if (!this.currentTrack) return 0;
     if (this.paused) return this.pausedPositionMs;
+    const speed = this.audioSettings.speed || 1.0;
+    const maxMs =
+      this.currentTrack.duration > 0
+        ? this.currentTrack.duration * 1000
+        : Number.POSITIVE_INFINITY;
+
+    if (this.lastLavalinkPositionMs !== null && this.lastLavalinkUpdateAt > 0) {
+      const elapsed = Math.max(0, Date.now() - this.lastLavalinkUpdateAt) * speed;
+      return Math.max(0, Math.min(this.lastLavalinkPositionMs + elapsed, maxMs));
+    }
+
     if (this.trackStartTimestamp === 0) return 0;
-    const elapsed = Date.now() - this.trackStartTimestamp;
-    return Math.max(0, Math.min(elapsed, this.currentTrack.duration * 1000));
+    const elapsed = Math.max(0, Date.now() - this.trackStartTimestamp) * speed;
+    return Math.max(0, Math.min(elapsed, maxMs));
+  }
+
+  public getSyncTick(): SyncTickPayload | null {
+    if (!this.currentTrack) return null;
+    return {
+      trackId: this.currentTrack.id,
+      positionMs: Math.round(this.getCurrentPositionMs()),
+      speed: this.audioSettings.speed || 1.0,
+      isPlaying: Boolean(this.currentTrack && !this.paused),
+      voicePingMs: this.voicePingMs,
+      serverTimestamp: Date.now(),
+    };
+  }
+
+  private emitSyncTick(): void {
+    const tick = this.getSyncTick();
+    if (tick) {
+      this.onSyncTick?.(tick);
+    }
   }
 
   public getState(): PlayerState {
@@ -1143,6 +1222,7 @@ export class MusicManager {
       position: Math.floor(positionMs / 1000),
       positionMs,
       serverTimestamp: Date.now(),
+      voicePingMs: this.voicePingMs,
       volume: this.volume,
       loopMode: this.loopMode,
       autoplay: this.autoplay,

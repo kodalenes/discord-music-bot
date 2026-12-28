@@ -22,7 +22,9 @@ import type {
   ResolvedArtist,
   SavedPlaylist,
   SearchResult,
+  SyncTickPayload,
   VideoSearchResult,
+  VideoSyncSnapshot,
 } from "../types";
 
 const INITIAL_STATS: ListeningStats = {
@@ -70,6 +72,16 @@ export function useSocket(pin: string | null, nickname: string) {
   const [isConnected, setIsConnected] = useState(socket.connected);
   const [lastError, setLastError] = useState<string | null>(null);
   const positionTimerRef = useRef<number | null>(null);
+  const rttMsRef = useRef(0);
+  const [syncSnapshot, setSyncSnapshot] = useState<VideoSyncSnapshot>({
+    trackId: null,
+    positionMs: 0,
+    receivedAt: 0,
+    speed: 1.0,
+    isPlaying: false,
+    voicePingMs: 0,
+    rttMs: 0,
+  });
 
   // Connection management
   useEffect(() => {
@@ -91,9 +103,31 @@ export function useSocket(pin: string | null, nickname: string) {
       socket.connect();
     }
 
+    const measureRtt = () => {
+      const sentAt = performance.now();
+      socket.emit("sync:ping", () => {
+        const measured = Math.max(0, Math.round(performance.now() - sentAt));
+        // Smooth RTT with light EMA so jitter spikes don't warp sync
+        rttMsRef.current =
+          rttMsRef.current > 0
+            ? Math.round(rttMsRef.current * 0.6 + measured * 0.4)
+            : measured;
+        setSyncSnapshot((prev) =>
+          prev.rttMs === rttMsRef.current
+            ? prev
+            : { ...prev, rttMs: rttMsRef.current }
+        );
+      });
+    };
+
+    const rttInterval = window.setInterval(() => {
+      if (socket.connected) measureRtt();
+    }, 8000);
+
     const onConnect = () => {
       setIsConnected(true);
       setLastError(null);
+      measureRtt();
       socket.emit("playlists:list", (items) => {
         if (Array.isArray(items)) setSavedPlaylists(items);
       });
@@ -122,15 +156,38 @@ export function useSocket(pin: string | null, nickname: string) {
 
     const onStateSync = (newState: PlayerState) => {
       const receivedAt = Date.now();
+      const posMs =
+        typeof newState.positionMs === "number"
+          ? newState.positionMs
+          : Math.round((newState.position ?? 0) * 1000);
       setPlayerState((prev) => ({
         ...prev,
         ...newState,
-        positionMs:
-          typeof newState.positionMs === "number"
-            ? newState.positionMs
-            : Math.round((newState.position ?? 0) * 1000),
+        positionMs: posMs,
         receivedAt,
       }));
+      setSyncSnapshot({
+        trackId: newState.currentTrack?.id ?? null,
+        positionMs: posMs,
+        receivedAt,
+        speed: newState.audioSettings?.speed ?? 1.0,
+        isPlaying: Boolean(newState.isPlaying),
+        voicePingMs: newState.voicePingMs ?? 0,
+        rttMs: rttMsRef.current,
+      });
+    };
+
+    const onSyncTick = (tick: SyncTickPayload) => {
+      const receivedAt = Date.now();
+      setSyncSnapshot({
+        trackId: tick.trackId,
+        positionMs: tick.positionMs,
+        receivedAt,
+        speed: tick.speed,
+        isPlaying: tick.isPlaying,
+        voicePingMs: tick.voicePingMs,
+        rttMs: rttMsRef.current,
+      });
     };
 
     const onPlaylistsUpdated = (items: SavedPlaylist[]) => {
@@ -172,6 +229,7 @@ export function useSocket(pin: string | null, nickname: string) {
     socket.on("disconnect", onDisconnect);
     socket.on("connect_error", onConnectError);
     socket.on("state:sync", onStateSync);
+    socket.on("sync:tick", onSyncTick);
     socket.on("playlists:updated", onPlaylistsUpdated);
     socket.on("customPlaylists:updated", onCustomPlaylistsUpdated);
     socket.on("likes:updated", onLikesUpdated);
@@ -182,10 +240,12 @@ export function useSocket(pin: string | null, nickname: string) {
     socket.on("error", onError);
 
     return () => {
+      window.clearInterval(rttInterval);
       socket.off("connect", onConnect);
       socket.off("disconnect", onDisconnect);
       socket.off("connect_error", onConnectError);
       socket.off("state:sync", onStateSync);
+      socket.off("sync:tick", onSyncTick);
       socket.off("playlists:updated", onPlaylistsUpdated);
       socket.off("customPlaylists:updated", onCustomPlaylistsUpdated);
       socket.off("likes:updated", onLikesUpdated);
@@ -682,6 +742,7 @@ export function useSocket(pin: string | null, nickname: string) {
 
   return {
     playerState,
+    syncSnapshot,
     savedPlaylists,
     customPlaylists,
     likedTracks,

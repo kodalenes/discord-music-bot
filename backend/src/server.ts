@@ -16,6 +16,7 @@ import type {
   ListeningStats,
   PlayerState,
   ServerToClientEvents,
+  SyncTickPayload,
 } from "./types.js";
 
 type TypedIO = Server<ClientToServerEvents, ServerToClientEvents>;
@@ -25,6 +26,7 @@ export interface AppServer {
   io: TypedIO;
   httpServer: http.Server;
   broadcastState: (state: PlayerState) => void;
+  broadcastSyncTick: (payload: SyncTickPayload) => void;
   broadcastStats: (stats: ListeningStats) => void;
   start: () => Promise<void>;
   close: () => Promise<void>;
@@ -727,6 +729,10 @@ export function createServer(getMusicManager: () => MusicManager): AppServer {
       callback(manager.getStats());
     });
 
+    socket.on("sync:ping", (callback) => {
+      callback(Date.now());
+    });
+
     socket.on("disconnect", (reason) => {
       console.log(`[Socket.io] Client disconnected (${socket.id}): ${reason}`);
       connectedUsers.delete(socket.id);
@@ -736,6 +742,10 @@ export function createServer(getMusicManager: () => MusicManager): AppServer {
 
   const broadcastState = (state: PlayerState): void => {
     io.emit("state:sync", state);
+  };
+
+  const broadcastSyncTick = (payload: SyncTickPayload): void => {
+    io.emit("sync:tick", payload);
   };
 
   const broadcastStats = (stats: ListeningStats): void => {
@@ -763,6 +773,7 @@ export function createServer(getMusicManager: () => MusicManager): AppServer {
     io,
     httpServer,
     broadcastState,
+    broadcastSyncTick,
     broadcastStats,
     start,
     close,
