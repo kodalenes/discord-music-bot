@@ -22,6 +22,7 @@ import type {
   ResolvedArtist,
   SavedPlaylist,
   SearchResult,
+  VideoSearchResult,
 } from "../types";
 
 const INITIAL_STATS: ListeningStats = {
@@ -120,9 +121,15 @@ export function useSocket(pin: string | null, nickname: string) {
     };
 
     const onStateSync = (newState: PlayerState) => {
+      const receivedAt = Date.now();
       setPlayerState((prev) => ({
         ...prev,
         ...newState,
+        positionMs:
+          typeof newState.positionMs === "number"
+            ? newState.positionMs
+            : Math.round((newState.position ?? 0) * 1000),
+        receivedAt,
       }));
     };
 
@@ -254,12 +261,23 @@ export function useSocket(pin: string | null, nickname: string) {
   }, []);
 
   const play = useCallback(() => {
-    setPlayerState((prev) => ({ ...prev, isPlaying: true, paused: false }));
+    setPlayerState((prev) => ({
+      ...prev,
+      isPlaying: true,
+      paused: false,
+      receivedAt: Date.now(),
+    }));
     socket.emit("player:togglePause");
   }, []);
 
   const pause = useCallback(() => {
-    setPlayerState((prev) => ({ ...prev, isPlaying: false, paused: true }));
+    setPlayerState((prev) => ({
+      ...prev,
+      isPlaying: false,
+      paused: true,
+      positionMs: Math.round(prev.position * 1000),
+      receivedAt: Date.now(),
+    }));
     socket.emit("player:togglePause");
   }, []);
 
@@ -344,7 +362,12 @@ export function useSocket(pin: string | null, nickname: string) {
   }, []);
 
   const seek = useCallback((position: number) => {
-    setPlayerState((prev) => ({ ...prev, position }));
+    setPlayerState((prev) => ({
+      ...prev,
+      position,
+      positionMs: Math.round(position * 1000),
+      receivedAt: Date.now(),
+    }));
     socket.emit("player:seek", position);
   }, []);
 
@@ -362,6 +385,32 @@ export function useSocket(pin: string | null, nickname: string) {
         }
         socket.emit("browse:search", query, (results) => {
           resolve(results || { tracks: [], artists: [], playlists: [] });
+        });
+      });
+    },
+    []
+  );
+
+  const searchVideos = useCallback(
+    (query: string): Promise<VideoSearchResult[]> => {
+      return new Promise((resolve) => {
+        if (!query.trim()) {
+          resolve([]);
+          return;
+        }
+        let settled = false;
+        const timer = window.setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            resolve([]);
+          }
+        }, 12000);
+        socket.emit("browse:videos", query, (results) => {
+          if (!settled) {
+            settled = true;
+            window.clearTimeout(timer);
+            resolve(Array.isArray(results) ? results : []);
+          }
         });
       });
     },
@@ -645,6 +694,7 @@ export function useSocket(pin: string | null, nickname: string) {
     clearError: () => setLastError(null),
     search,
     browseSearch,
+    searchVideos,
     getArtistProfile,
     getAllArtistSongs,
     resolveArtist,

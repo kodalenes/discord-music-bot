@@ -19,6 +19,12 @@ export interface SearchTrackResult {
   uri: string;
 }
 
+export interface VideoSearchResult extends SearchTrackResult {
+  views?: string;
+  published?: string;
+  isLive?: boolean;
+}
+
 export interface ArtistSong extends SearchTrackResult {
   plays?: string;
   album?: string;
@@ -244,6 +250,8 @@ export interface PlayerState {
   paused: boolean;
   isPlaying: boolean;
   position: number; // seconds
+  positionMs?: number; // milliseconds (for tight video sync)
+  serverTimestamp?: number; // epoch ms when positionMs was sampled
   volume: number; // 0-100
   loopMode: LoopMode;
   autoplay: boolean;
@@ -322,6 +330,10 @@ export interface ClientToServerEvents {
   "browse:search": (
     query: string,
     callback: (results: BrowseSearchResult) => void
+  ) => void;
+  "browse:videos": (
+    query: string,
+    callback: (results: VideoSearchResult[]) => void
   ) => void;
   "browse:artist": (
     artistId: string,

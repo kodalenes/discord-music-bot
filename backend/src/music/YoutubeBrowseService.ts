@@ -14,6 +14,7 @@ import type {
   ResolvedArtist,
   SearchTrackResult,
   SyncedLyricLine,
+  VideoSearchResult,
 } from "../types.js";
 import { LastFmService } from "./LastFmService.js";
 import { MlRecommendationsStore } from "./MlRecommendationsStore.js";
@@ -292,9 +293,11 @@ function extractVideoIdFromUri(uri?: string): string | null {
     const v = parsed.searchParams.get("v");
     if (v) return v;
     if (parsed.hostname.includes("youtu.be")) {
-      const seg = parsed.pathname.replace("/", "").trim();
+      const seg = parsed.pathname.replace(/^\/+/, "").split("/")[0]?.trim();
       return seg || null;
     }
+    const pathMatch = parsed.pathname.match(/^\/(?:shorts|embed|live)\/([^/?]+)/);
+    if (pathMatch?.[1]) return pathMatch[1];
   } catch {
     // ignore
   }
@@ -413,6 +416,109 @@ export class YoutubeBrowseService {
     }
 
     return { tracks, artists, playlists };
+  }
+
+  public async searchVideos(query: string): Promise<VideoSearchResult[]> {
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+
+    const yt = await this.getClient();
+
+    // If user pasted a direct YouTube URL, resolve that single video cleanly
+    const directVideoId = extractVideoIdFromUri(trimmed);
+    if (directVideoId && /^https?:\/\//i.test(trimmed)) {
+      try {
+        const info = await yt.getBasicInfo(directVideoId);
+        const basic = info.basic_info;
+        const duration = basic.duration ?? 0;
+        const isLive = Boolean(basic.is_live);
+        const thumb =
+          pickBestThumb(basic.thumbnail as RawThumb[] | undefined) ||
+          `https://i.ytimg.com/vi/${directVideoId}/hqdefault.jpg`;
+        return [
+          {
+            id: directVideoId,
+            title: basic.title || "YouTube Video",
+            artist: basic.author || "YouTube",
+            artistId: basic.channel_id,
+            duration: isLive ? 0 : duration,
+            thumbnail: thumb,
+            uri: `https://www.youtube.com/watch?v=${directVideoId}`,
+            views:
+              typeof basic.view_count === "number"
+                ? `${basic.view_count.toLocaleString("tr-TR")} görüntüleme`
+                : undefined,
+            isLive,
+          },
+        ];
+      } catch {
+        return [
+          {
+            id: directVideoId,
+            title: `YouTube Video (${directVideoId})`,
+            artist: "YouTube",
+            duration: 0,
+            thumbnail: `https://i.ytimg.com/vi/${directVideoId}/hqdefault.jpg`,
+            uri: `https://www.youtube.com/watch?v=${directVideoId}`,
+          },
+        ];
+      }
+    }
+
+    const res = await yt.search(trimmed, { type: "video" });
+    const rawVideos = res.videos ?? [];
+    const videos: VideoSearchResult[] = [];
+
+    for (const raw of rawVideos) {
+      const item = raw as unknown as {
+        id?: string;
+        video_id?: string;
+        title?: string | { text?: string };
+        author?: { name?: string; id?: string } | string;
+        duration?: { seconds?: number; text?: string };
+        view_count?: { text?: string };
+        short_view_count?: { text?: string };
+        published?: { text?: string };
+        is_live?: boolean;
+        thumbnails?: RawThumb[];
+      };
+
+      const id = item.id || item.video_id;
+      if (!id) continue;
+
+      const title = textOf(item.title) || "YouTube Video";
+      const authorObj = typeof item.author === "object" ? item.author : null;
+      const artist =
+        typeof item.author === "string"
+          ? item.author
+          : authorObj?.name || "YouTube";
+      const artistId = authorObj?.id;
+      const durationSec =
+        item.duration?.seconds ?? parseDurationText(item.duration?.text);
+      const isLive = Boolean(item.is_live) || durationSec === 0;
+      const thumbnail =
+        pickBestThumb(item.thumbnails) ||
+        `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
+      const views = item.short_view_count?.text || item.view_count?.text || undefined;
+      const published = item.published?.text || undefined;
+
+      videos.push({
+        id,
+        title,
+        artist,
+        artistId,
+        duration: durationSec,
+        thumbnail,
+        uri: `https://www.youtube.com/watch?v=${id}`,
+        views,
+        published,
+        isLive,
+      });
+
+      if (videos.length >= 15) break;
+    }
+
+    return videos;
   }
 
   public async resolveArtist(payload: {

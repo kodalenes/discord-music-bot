@@ -18,6 +18,7 @@ import {
   Sparkles,
   SlidersHorizontal,
   ChevronRight,
+  MonitorPlay,
 } from "lucide-react";
 import { PinModal } from "./components/PinModal";
 import { SearchBar } from "./components/SearchBar";
@@ -34,6 +35,7 @@ import { LikedTracksView } from "./components/LikedTracksView";
 import { AudioStudioModal } from "./components/AudioStudioModal";
 import { CaseOpeningModal } from "./components/CaseOpeningModal";
 import { CustomPlaylistView } from "./components/CustomPlaylistView";
+import { VideoPlayerView } from "./components/VideoPlayerView";
 import { TrackMenuProvider, type ContextTrackInput } from "./components/TrackContextMenu";
 import {
   ActionFeedbackProvider,
@@ -55,6 +57,7 @@ const NICKNAME_STORAGE_KEY = "muzik_nickname";
 
 type ActiveView =
   | { kind: "queue" }
+  | { kind: "video" }
   | { kind: "explore" }
   | { kind: "playlists" }
   | { kind: "customPlaylist"; playlistId: string }
@@ -227,6 +230,7 @@ function AppShell({
     lastError,
     clearError,
     browseSearch,
+    searchVideos,
     getArtistProfile,
     getAllArtistSongs,
     resolveArtist,
@@ -306,7 +310,9 @@ function AppShell({
           ? "#player"
           : nextView.kind === "queue"
             ? "#queue"
-            : nextView.kind === "explore"
+            : nextView.kind === "video"
+              ? "#video"
+              : nextView.kind === "explore"
               ? "#explore"
               : nextView.kind === "playlists"
                 ? "#playlists"
@@ -695,6 +701,13 @@ function AppShell({
       onClick: () => navigateTo({ kind: "queue" }, false),
     },
     {
+      id: "video",
+      label: "Video",
+      icon: MonitorPlay,
+      active: view.kind === "video",
+      onClick: () => navigateTo({ kind: "video" }, false),
+    },
+    {
       id: "explore",
       label: "Keşfet",
       icon: Compass,
@@ -1013,7 +1026,10 @@ function AppShell({
               {/* Prominent Search Bar */}
               <div className="flex-1 max-w-2xl">
                 <SearchBar
+                  mode={view.kind === "video" ? "video" : "music"}
+                  inputId="global-search-input"
                   onBrowseSearch={browseSearch}
+                  onVideoSearch={searchVideos}
                   onAddTrack={addTrack}
                   onPlayNow={(uri) => void playNow({ uri })}
                   onPlayNext={(uri) => playNextTrack({ uri })}
@@ -1184,6 +1200,30 @@ function AppShell({
                   onPlayNow={(trackId) => void playNow({ trackId })}
                   onClearQueue={clearQueue}
                   onDeduplicateQueue={deduplicateQueue}
+                />
+              )}
+
+              {view.kind === "video" && (
+                <VideoPlayerView
+                  playerState={playerState}
+                  onPlay={play}
+                  onPause={pause}
+                  onSkip={skip}
+                  onPrevious={previous}
+                  onSeek={seek}
+                  onSetVolume={setVolume}
+                  onPlayNow={(trackId) => void playNow({ trackId })}
+                  onRemoveTrack={removeTrack}
+                  onFocusSearch={() => {
+                    const input = document.getElementById(
+                      "global-search-input"
+                    ) as HTMLInputElement | null;
+                    input?.focus();
+                    input?.scrollIntoView({
+                      behavior: "smooth",
+                      block: "center",
+                    });
+                  }}
                 />
               )}
 

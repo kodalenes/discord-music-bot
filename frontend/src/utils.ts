@@ -15,6 +15,28 @@ export function formatDuration(seconds: number): string {
   return `${mins}:${paddedSecs}`;
 }
 
+export function extractYouTubeVideoId(uri?: string | null): string | null {
+  if (!uri) return null;
+  const trimmed = uri.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    const v = parsed.searchParams.get("v");
+    if (v && /^[\w-]{11}$/.test(v)) return v;
+    if (parsed.hostname.includes("youtu.be")) {
+      const seg = parsed.pathname.replace(/^\/+/, "").split("/")[0]?.trim();
+      if (seg && /^[\w-]{11}$/.test(seg)) return seg;
+    }
+    const pathMatch = parsed.pathname.match(
+      /^\/(?:shorts|embed|live)\/([\w-]{11})/
+    );
+    if (pathMatch?.[1]) return pathMatch[1];
+  } catch {
+    // Ignore malformed URI
+  }
+  return null;
+}
+
 export function normalizeTrackMatchKey(track: {
   uri?: string;
   title: string;
@@ -22,17 +44,8 @@ export function normalizeTrackMatchKey(track: {
 }): string {
   const uri = track.uri?.trim() ?? "";
   if (uri) {
-    try {
-      const parsed = new URL(uri);
-      const v = parsed.searchParams.get("v");
-      if (v) return `yt:${v}`;
-      if (parsed.hostname.includes("youtu.be")) {
-        const id = parsed.pathname.replace(/^\/+/, "");
-        if (id) return `yt:${id}`;
-      }
-    } catch {
-      // Ignore malformed URI
-    }
+    const videoId = extractYouTubeVideoId(uri);
+    if (videoId) return `yt:${videoId}`;
     return `uri:${uri}`;
   }
   return `meta:${track.title.trim().toLowerCase()}::${track.artist.trim().toLowerCase()}`;

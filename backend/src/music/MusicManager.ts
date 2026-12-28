@@ -1133,13 +1133,16 @@ export class MusicManager {
   }
 
   public getState(): PlayerState {
+    const positionMs = Math.round(this.getCurrentPositionMs());
     return {
       currentTrack: this.currentTrack,
       queue: [...this.queue],
       history: [...this.history],
       paused: this.paused,
       isPlaying: Boolean(this.currentTrack && !this.paused),
-      position: Math.floor(this.getCurrentPositionMs() / 1000),
+      position: Math.floor(positionMs / 1000),
+      positionMs,
+      serverTimestamp: Date.now(),
       volume: this.volume,
       loopMode: this.loopMode,
       autoplay: this.autoplay,

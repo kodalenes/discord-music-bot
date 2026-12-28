@@ -374,6 +374,19 @@ export function createServer(getMusicManager: () => MusicManager): AppServer {
       }
     });
 
+    socket.on("browse:videos", async (query, callback) => {
+      try {
+        const results = await browseService.searchVideos(query);
+        callback(results);
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : "Video search failed.";
+        console.error("[Socket.io] browse:videos error:", message);
+        socket.emit("error", { message });
+        callback([]);
+      }
+    });
+
     socket.on("browse:artist", async (artistId, callback) => {
       try {
         const profile = await browseService.getArtistProfile(artistId);
