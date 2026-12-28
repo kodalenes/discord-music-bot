@@ -147,8 +147,8 @@ export function CustomPlaylistView({
 
   return (
     <div className="bg-[#0E0E12] border border-white/[0.08] rounded-3xl overflow-hidden flex flex-col shadow-xl">
-      <div className="relative p-6 bg-gradient-to-b from-rose-950/30 via-[#121218]/60 to-[#0E0E12] border-b border-white/[0.07]">
-        <div className="flex items-center justify-between gap-2 mb-4">
+      <div className="relative p-4 sm:p-6 bg-gradient-to-b from-rose-950/30 via-[#121218]/60 to-[#0E0E12] border-b border-white/[0.07]">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <button
             onClick={onBack}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/40 hover:bg-black/60 text-neutral-300 hover:text-white text-xs font-medium transition-colors cursor-pointer"

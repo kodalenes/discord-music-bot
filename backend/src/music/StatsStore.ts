@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
+  AutoPlaylist,
+  AutoPlaylistTrack,
   CaseRarity,
   CaseTrackItem,
   DislikedTrack,
@@ -112,6 +114,16 @@ export function normalizeMetaKey(title: string, artist: string): string {
   return `${title.trim().toLowerCase()}::${artist.trim().toLowerCase()}`;
 }
 
+function shuffleInPlace<T>(items: T[]): T[] {
+  for (let i = items.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const temp = items[i];
+    items[i] = items[j]!;
+    items[j] = temp!;
+  }
+  return items;
+}
+
 function extractTrackKey(track: QueueTrack): string {
   const uri = track.uri?.trim() ?? "";
   const videoId = extractVideoId(uri);
@@ -125,6 +137,7 @@ function normalizeArtistDisplay(artist: string): string {
 }
 
 export class StatsStore {
+  private readonly filePath: string;
   private data: RawStatsData = {
     totalPlays: 0,
     totalDurationSeconds: 0,
@@ -134,14 +147,15 @@ export class StatsStore {
     updatedAt: 0,
   };
 
-  constructor() {
+  constructor(filePath = FILE_PATH) {
+    this.filePath = filePath;
     this.load();
   }
 
   private load(): void {
     try {
-      if (fs.existsSync(FILE_PATH)) {
-        const raw = fs.readFileSync(FILE_PATH, "utf-8");
+      if (fs.existsSync(this.filePath)) {
+        const raw = fs.readFileSync(this.filePath, "utf-8");
         const parsed = JSON.parse(raw) as Partial<RawStatsData>;
         this.data = {
           totalPlays:
@@ -179,10 +193,11 @@ export class StatsStore {
 
   private saveToDisk(): void {
     try {
-      if (!fs.existsSync(DATA_DIR)) {
-        fs.mkdirSync(DATA_DIR, { recursive: true });
+      const dir = path.dirname(this.filePath);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
       }
-      fs.writeFileSync(FILE_PATH, JSON.stringify(this.data, null, 2), "utf-8");
+      fs.writeFileSync(this.filePath, JSON.stringify(this.data, null, 2), "utf-8");
     } catch (err) {
       console.error("[StatsStore] Failed to persist stats:", err);
     }
@@ -597,6 +612,80 @@ export class StatsStore {
       allTrackedVideoIds,
       topArtists,
       currentBucket,
+    };
+  }
+
+  public getAutoPlaylist(options?: {
+    minPlays?: number;
+    dislikedTracks?: DislikedTrack[];
+  }): AutoPlaylist {
+    // Default is 4 (strictly more than 3 plays)
+    const rawMin = options?.minPlays;
+    const minPlays =
+      typeof rawMin === "number" && Number.isFinite(rawMin) && rawMin >= 1
+        ? Math.min(100, Math.floor(rawMin))
+        : 4;
+
+    const excludedIds = new Set<string>(this.data.dismissedIds ?? []);
+    const excludedMetaKeys = new Set<string>(this.data.dismissedMetaKeys ?? []);
+
+    for (const dt of options?.dislikedTracks ?? []) {
+      const vid = extractVideoId(dt.uri);
+      if (vid) excludedIds.add(vid);
+      if (dt.id) excludedIds.add(dt.id);
+      excludedMetaKeys.add(normalizeMetaKey(dt.title, dt.artist));
+    }
+
+    const seenKeys = new Set<string>();
+    const candidates: AutoPlaylistTrack[] = [];
+
+    for (const t of Object.values(this.data.tracks)) {
+      if (!t.uri?.trim()) continue;
+      if (t.playCount < minPlays) continue;
+
+      const videoId = extractVideoId(t.uri);
+      const metaKey = normalizeMetaKey(t.title, t.artist);
+
+      if (videoId && excludedIds.has(videoId)) continue;
+      if (excludedIds.has(t.key) || excludedMetaKeys.has(metaKey)) continue;
+
+      const dedupeKey = videoId ? `yt:${videoId}` : `meta:${metaKey}`;
+      if (seenKeys.has(dedupeKey)) continue;
+      seenKeys.add(dedupeKey);
+
+      candidates.push({
+        id: videoId || t.key,
+        key: t.key,
+        title: t.title,
+        artist: t.artist,
+        thumbnail: t.thumbnail || "",
+        uri: t.uri,
+        duration: Math.max(0, Math.floor(t.duration || 0)),
+        playCount: t.playCount,
+        lastPlayedAt: t.lastPlayedAt,
+      });
+    }
+
+    shuffleInPlace(candidates);
+
+    const totalDurationSeconds = candidates.reduce(
+      (sum, item) => sum + item.duration,
+      0
+    );
+
+    const description =
+      minPlays === 4
+        ? "3'ten fazla kez çalınan şarkılar · Her seferinde rastgele sıralanır"
+        : `En az ${minPlays} kez çalınan şarkılar · Her seferinde rastgele sıralanır`;
+
+    return {
+      id: "auto:frequently-played",
+      name: "Otomatik Favori Karışımı",
+      description,
+      minPlays,
+      tracks: candidates,
+      totalDurationSeconds,
+      generatedAt: Date.now(),
     };
   }
 

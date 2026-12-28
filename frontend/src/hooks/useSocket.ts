@@ -5,6 +5,7 @@ import type {
   ArtistProfile,
   ArtistSong,
   AudioFilterPreset,
+  AutoPlaylist,
   BrowseSearchResult,
   CaseTrackItem,
   ConnectedUser,
@@ -603,6 +604,33 @@ export function useSocket(pin: string | null, nickname: string) {
     socket.emit("playlists:delete", id);
   }, []);
 
+  const getAutoPlaylist = useCallback(
+    (minPlays?: number): Promise<AutoPlaylist | null> => {
+      return new Promise((resolve) => {
+        let settled = false;
+        const timer = window.setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            resolve(null);
+          }
+        }, 8000);
+
+        socket.emit(
+          "playlists:auto",
+          minPlays !== undefined ? { minPlays } : {},
+          (playlist) => {
+            if (!settled) {
+              settled = true;
+              window.clearTimeout(timer);
+              resolve(playlist ?? null);
+            }
+          }
+        );
+      });
+    },
+    []
+  );
+
   const playNextTrack = useCallback(
     (payload: string | { uri: string; requester?: string }) => {
       socket.emit("track:playNext", payload);
@@ -793,6 +821,7 @@ export function useSocket(pin: string | null, nickname: string) {
     setVolume,
     savePlaylist,
     deletePlaylist,
+    getAutoPlaylist,
     getLyrics,
     updateNickname,
   };

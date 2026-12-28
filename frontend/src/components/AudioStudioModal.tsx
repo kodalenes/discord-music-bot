@@ -139,14 +139,14 @@ export function AudioStudioModal({
 
   return (
     <div
-      className="fixed inset-0 z-[80] bg-black/80 backdrop-blur-lg flex items-center justify-center p-4"
+      className="fixed inset-0 z-[80] bg-black/80 backdrop-blur-lg flex items-center justify-center p-2.5 sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-[#0E0E12] border border-white/12 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-6 text-[#F5F4F0] animate-modal-pop">
+      <div className="w-full max-w-2xl max-h-[90dvh] overflow-y-auto bg-[#0E0E12] border border-white/12 rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-2xl space-y-5 sm:space-y-6 text-[#F5F4F0] animate-modal-pop">
         {/* Header */}
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/25 flex items-center justify-center">
               <SlidersHorizontal className="w-4 h-4 text-rose-400" />

@@ -195,7 +195,7 @@ export function Queue({
 
             <div className="relative z-10 flex flex-col sm:flex-row items-center sm:items-end gap-5">
               {/* Interactive Album Cover + Vinyl Peek */}
-              <div className="relative shrink-0 pr-5">
+              <div className="relative shrink-0 sm:pr-5">
                 <div
                   className={`hidden sm:flex absolute right-0 top-1/2 -translate-y-1/2 w-24 h-24 rounded-full items-center justify-center transition-all duration-500 pointer-events-none ${
                     isPlaying ? "translate-x-2 opacity-90" : "-translate-x-3 opacity-45"
@@ -350,33 +350,33 @@ export function Queue({
         )}
 
         {/* Session Telemetry Cards */}
-        <div className="grid grid-cols-3 gap-3">
-          <div className="bg-[#0E0E12] border border-white/[0.07] rounded-2xl p-3.5 sm:p-4">
-            <div className="flex items-center gap-1.5 text-[11px] text-neutral-400 mb-1">
-              <BarChart3 className="w-3.5 h-3.5 text-rose-400" />
-              <span>Oturum</span>
+        <div className="grid grid-cols-3 gap-2 sm:gap-3">
+          <div className="bg-[#0E0E12] border border-white/[0.07] rounded-2xl p-2.5 sm:p-4 min-w-0">
+            <div className="flex items-center gap-1 text-[10px] sm:text-[11px] text-neutral-400 mb-1 truncate">
+              <BarChart3 className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-rose-400 shrink-0" />
+              <span className="truncate">Oturum</span>
             </div>
-            <p className="font-display text-base sm:text-lg font-bold text-[#F5F4F0] tabular-nums">
+            <p className="font-display text-sm sm:text-lg font-bold text-[#F5F4F0] tabular-nums truncate">
               {sessionPlayCount} şarkı
             </p>
           </div>
 
-          <div className="bg-[#0E0E12] border border-white/[0.07] rounded-2xl p-3.5 sm:p-4">
-            <div className="flex items-center gap-1.5 text-[11px] text-neutral-400 mb-1">
-              <Clock className="w-3.5 h-3.5 text-rose-400" />
-              <span>Kuyruk süresi</span>
+          <div className="bg-[#0E0E12] border border-white/[0.07] rounded-2xl p-2.5 sm:p-4 min-w-0">
+            <div className="flex items-center gap-1 text-[10px] sm:text-[11px] text-neutral-400 mb-1 truncate">
+              <Clock className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-rose-400 shrink-0" />
+              <span className="truncate">Süre</span>
             </div>
-            <p className="font-display text-base sm:text-lg font-bold text-[#F5F4F0] tabular-nums">
+            <p className="font-display text-sm sm:text-lg font-bold text-[#F5F4F0] tabular-nums truncate">
               {formatTotalDuration(totalQueueSeconds)}
             </p>
           </div>
 
-          <div className="bg-[#0E0E12] border border-white/[0.07] rounded-2xl p-3.5 sm:p-4">
-            <div className="flex items-center gap-1.5 text-[11px] text-neutral-400 mb-1">
-              <Music className="w-3.5 h-3.5 text-rose-400" />
-              <span>Aktif DJ</span>
+          <div className="bg-[#0E0E12] border border-white/[0.07] rounded-2xl p-2.5 sm:p-4 min-w-0">
+            <div className="flex items-center gap-1 text-[10px] sm:text-[11px] text-neutral-400 mb-1 truncate">
+              <Music className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-rose-400 shrink-0" />
+              <span className="truncate">Aktif DJ</span>
             </div>
-            <p className="font-display text-sm sm:text-base font-bold text-[#F5F4F0] truncate">
+            <p className="font-display text-xs sm:text-base font-bold text-[#F5F4F0] truncate">
               {topRequester}
             </p>
           </div>
@@ -600,18 +600,21 @@ export function Queue({
                     </div>
                     <p className="text-xs text-neutral-400 truncate mt-0.5">
                       {track.artist}
+                      <span className="sm:hidden font-mono">
+                        {track.duration > 0 ? ` · ${formatDuration(track.duration)}` : ""}
+                      </span>
                       {track.requester ? ` · ${track.requester}` : ""}
                     </p>
                   </button>
 
-                  <span className="text-xs text-neutral-500 shrink-0 font-mono tabular-nums">
+                  <span className="hidden sm:inline text-xs text-neutral-500 shrink-0 font-mono tabular-nums">
                     {formatDuration(track.duration)}
                   </span>
 
-                  <div className="flex items-center gap-0.5 shrink-0 opacity-85 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                  <div className="flex items-center gap-0.5 shrink-0 opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
                     <button
                       onClick={() => onPlayNow(track.id)}
-                      className="p-1.5 rounded-lg text-rose-400 hover:text-white hover:bg-rose-600 cursor-pointer btn-tactile"
+                      className="hidden sm:inline-flex p-1.5 rounded-lg text-rose-400 hover:text-white hover:bg-rose-600 cursor-pointer btn-tactile"
                       title="Şimdi Çal"
                     >
                       <Play className="w-3.5 h-3.5 fill-current" />

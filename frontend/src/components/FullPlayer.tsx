@@ -351,7 +351,7 @@ export function FullPlayer({
 
   return (
     <div
-      className={`fixed inset-0 z-50 pt-16 flex flex-col bg-[#060608] text-[#F5F4F0] transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] overflow-hidden ${
+      className={`fixed inset-0 z-[65] pt-safe pb-safe flex flex-col bg-[#060608] text-[#F5F4F0] transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] overflow-hidden ${
         isOpen
           ? "translate-y-0 opacity-100 pointer-events-auto"
           : "translate-y-8 opacity-0 pointer-events-none"
@@ -405,10 +405,10 @@ export function FullPlayer({
       </div>
 
       {/* Top Header */}
-      <div className="relative z-10 flex items-center justify-between gap-2 px-4 sm:px-8 py-3.5 border-b border-white/[0.08] bg-black/25 backdrop-blur-md">
+      <div className="relative z-10 flex items-center justify-between gap-2 px-3 sm:px-8 py-2.5 sm:py-3.5 border-b border-white/[0.08] bg-black/25 backdrop-blur-md">
         <button
           onClick={onClose}
-          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/10 text-white text-xs font-semibold cursor-pointer btn-tactile shrink-0"
+          className="inline-flex items-center gap-2 px-2.5 sm:px-3.5 py-2 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/10 text-white text-xs font-semibold cursor-pointer btn-tactile shrink-0"
           title="Küçült (Esc)"
         >
           <ChevronDown className="w-4 h-4" />
@@ -416,10 +416,10 @@ export function FullPlayer({
         </button>
 
         {/* Stage Mode Switcher */}
-        <div className="inline-flex items-center gap-1 p-1 rounded-full bg-white/[0.06] border border-white/[0.1] backdrop-blur-xl">
+        <div className="inline-flex items-center gap-0.5 sm:gap-1 p-1 rounded-full bg-white/[0.06] border border-white/[0.1] backdrop-blur-xl overflow-x-auto no-scrollbar max-w-full">
           <button
             onClick={() => setStageMode("stage")}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer btn-tactile ${
+            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer btn-tactile shrink-0 ${
               stageMode === "stage"
                 ? "bg-[#F5F4F0] text-[#060608] shadow"
                 : "text-neutral-300 hover:text-white"
@@ -431,26 +431,28 @@ export function FullPlayer({
 
           <button
             onClick={() => setStageMode("cinema")}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer btn-tactile ${
+            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer btn-tactile shrink-0 ${
               stageMode === "cinema"
                 ? "bg-[#F5F4F0] text-[#060608] shadow"
                 : "text-neutral-300 hover:text-white"
             }`}
           >
             <Captions className="w-3.5 h-3.5" />
-            <span>Sinema Sözleri</span>
+            <span className="sm:hidden">Sözler</span>
+            <span className="hidden sm:inline">Sinema Sözleri</span>
           </button>
 
           <button
             onClick={() => setStageMode("vj")}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer btn-tactile ${
+            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer btn-tactile shrink-0 ${
               stageMode === "vj"
                 ? "bg-[#F5F4F0] text-[#060608] shadow"
                 : "text-neutral-300 hover:text-white"
             }`}
           >
             <Sparkles className="w-3.5 h-3.5" />
-            <span>VJ Sahne</span>
+            <span className="sm:hidden">VJ</span>
+            <span className="hidden sm:inline">VJ Sahne</span>
           </button>
         </div>
 
@@ -653,7 +655,7 @@ export function FullPlayer({
                 />
 
                 {/* Cover Image Frame */}
-                <div className="relative w-60 h-60 sm:w-72 sm:h-72 lg:w-[340px] lg:h-[340px] rounded-[1.7rem] overflow-hidden bg-[#0E0E12]">
+                <div className="relative w-52 h-52 sm:w-72 sm:h-72 lg:w-[340px] lg:h-[340px] rounded-[1.7rem] overflow-hidden bg-[#0E0E12]">
                   {currentTrack?.thumbnail ? (
                     <img
                       src={currentTrack.thumbnail}
@@ -997,43 +999,46 @@ export function FullPlayer({
 
         {/* Right: Queue / Lyrics / Playlists Panel (hidden in pure VJ stage mode) */}
         {stageMode === "stage" && (
-        <div className="w-full lg:w-[480px] xl:w-[530px] shrink-0 flex flex-col h-[460px] lg:h-[calc(100vh-148px)] bg-[#0A0A0E]/70 backdrop-blur-2xl border border-white/[0.09] rounded-3xl overflow-hidden shadow-[0_24px_70px_rgba(0,0,0,0.65)]">
+        <div className="w-full lg:w-[480px] xl:w-[530px] shrink-0 flex flex-col h-[52dvh] min-h-[360px] lg:h-[calc(100dvh-116px)] mb-6 lg:mb-0 bg-[#0A0A0E]/70 backdrop-blur-2xl border border-white/[0.09] rounded-3xl overflow-hidden shadow-[0_24px_70px_rgba(0,0,0,0.65)]">
           {/* Tabs */}
-          <div className="flex items-center gap-1 p-2.5 border-b border-white/[0.08] bg-white/[0.02]">
+          <div className="flex items-center gap-1 p-2 sm:p-2.5 border-b border-white/[0.08] bg-white/[0.02]">
             <button
               onClick={() => setRightTab("queue")}
-              className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-2xl text-xs font-semibold transition-all cursor-pointer ${
+              className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-2 sm:px-3 rounded-2xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
                 rightTab === "queue"
                   ? "bg-[#F5F4F0] text-[#060608] shadow"
                   : "text-neutral-300 hover:text-white hover:bg-white/[0.07]"
               }`}
             >
-              <Music className="w-3.5 h-3.5" />
-              <span>Sıradaki ({queue.length})</span>
+              <Music className="w-3.5 h-3.5 shrink-0" />
+              <span className="sm:hidden">Sıra ({queue.length})</span>
+              <span className="hidden sm:inline">Sıradaki ({queue.length})</span>
             </button>
 
             <button
               onClick={() => setRightTab("lyrics")}
-              className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-2xl text-xs font-semibold transition-all cursor-pointer ${
+              className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-2 sm:px-3 rounded-2xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
                 rightTab === "lyrics"
                   ? "bg-[#F5F4F0] text-[#060608] shadow"
                   : "text-neutral-300 hover:text-white hover:bg-white/[0.07]"
               }`}
             >
-              <FileText className="w-3.5 h-3.5" />
-              <span>Şarkı Sözleri</span>
+              <FileText className="w-3.5 h-3.5 shrink-0" />
+              <span className="sm:hidden">Sözler</span>
+              <span className="hidden sm:inline">Şarkı Sözleri</span>
             </button>
 
             <button
               onClick={() => setRightTab("playlists")}
-              className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-2xl text-xs font-semibold transition-all cursor-pointer ${
+              className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-2 sm:px-3 rounded-2xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
                 rightTab === "playlists"
                   ? "bg-[#F5F4F0] text-[#060608] shadow"
                   : "text-neutral-300 hover:text-white hover:bg-white/[0.07]"
               }`}
             >
-              <ListMusic className="w-3.5 h-3.5" />
-              <span>Listelerim ({savedPlaylists.length})</span>
+              <ListMusic className="w-3.5 h-3.5 shrink-0" />
+              <span className="sm:hidden">Liste ({savedPlaylists.length})</span>
+              <span className="hidden sm:inline">Listelerim ({savedPlaylists.length})</span>
             </button>
           </div>
 

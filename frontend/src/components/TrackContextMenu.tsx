@@ -213,7 +213,7 @@ export function TrackMenuProvider({
         <div
           ref={menuRef}
           style={{ left: menu.x, top: menu.y }}
-          className="fixed z-[100] w-64 bg-[#121218]/98 backdrop-blur-2xl border border-white/12 rounded-2xl shadow-2xl p-1.5 text-white select-none animate-modal-pop"
+          className="fixed z-[100] w-64 max-w-[calc(100vw-16px)] max-h-[calc(100dvh-16px)] overflow-y-auto bg-[#121218]/98 backdrop-blur-2xl border border-white/12 rounded-2xl shadow-2xl p-1.5 text-white select-none animate-modal-pop"
           onContextMenu={(e) => e.preventDefault()}
         >
           {/* Mini Track Header */}

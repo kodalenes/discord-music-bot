@@ -114,7 +114,7 @@ export function PlayerBar({
   const highlight = rgbCss(palette.highlight);
 
   return (
-    <div className="fixed bottom-0 left-0 right-0 z-40 bg-[#0B0B0F]/92 backdrop-blur-2xl border-t border-white/[0.08] select-none transition-colors">
+    <div className="fixed bottom-0 left-0 right-0 z-40 bg-[#0B0B0F]/94 backdrop-blur-2xl border-t border-white/[0.08] select-none transition-colors pb-safe">
       {/* Subtle cover-harmonized ambient edge wash */}
       {currentTrack && (
         <div
@@ -125,8 +125,8 @@ export function PlayerBar({
         />
       )}
 
-      {/* Seekable Progress Bar along top edge */}
-      <div className="relative group/progress h-2 w-full cursor-pointer flex items-center -top-1">
+      {/* Seekable Progress Bar along top edge (larger touch target on mobile) */}
+      <div className="relative group/progress h-3.5 sm:h-2 w-full cursor-pointer flex items-center -top-1.5 sm:-top-1 -mb-1.5 sm:mb-0">
         <div className="absolute inset-x-0 h-1 bg-white/10 group-hover/progress:h-1.5 transition-all" />
         <div
           className="absolute left-0 h-1 group-hover/progress:h-1.5 transition-all"
@@ -167,7 +167,7 @@ export function PlayerBar({
           if ((e.target as HTMLElement).closest("button, input")) return;
           onExpand();
         }}
-        className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 py-2.5 sm:py-3 grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-4 cursor-pointer hover:bg-white/[0.02] transition-colors"
+        className="relative z-10 max-w-7xl mx-auto px-3 sm:px-6 py-2 sm:py-3 flex sm:grid sm:grid-cols-[1fr_auto_1fr] items-center justify-between gap-2 sm:gap-4 cursor-pointer hover:bg-white/[0.02] transition-colors"
         title="Sahne Modunu Aç"
       >
         {/* Left: Track Information */}
@@ -175,10 +175,10 @@ export function PlayerBar({
           onContextMenu={(e) => {
             if (currentTrack) openTrackMenu(e, currentTrack);
           }}
-          className="flex items-center gap-3 min-w-0"
+          className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1 sm:flex-none"
         >
           <div
-            className="relative w-12 h-12 rounded-xl overflow-hidden bg-[#14141A] shrink-0 border border-white/10 group/art transition-transform duration-300 hover:scale-105"
+            className="relative w-11 h-11 sm:w-12 sm:h-12 rounded-xl overflow-hidden bg-[#14141A] shrink-0 border border-white/10 group/art transition-transform duration-300 hover:scale-105"
             style={
               currentTrack && isPlaying
                 ? { boxShadow: `0 0 18px ${rgbCss(palette.primary, 0.45)}` }
@@ -261,8 +261,8 @@ export function PlayerBar({
         </div>
 
         {/* Center: Playback Controls */}
-        <div className="flex flex-col items-center gap-1 justify-self-center">
-          <div className="flex items-center gap-1.5 sm:gap-3">
+        <div className="flex flex-col items-center gap-1 justify-self-center shrink-0">
+          <div className="flex items-center gap-1 sm:gap-3">
             <button
               onClick={() => {
                 setShuffleTick((t) => t + 1);
@@ -284,7 +284,7 @@ export function PlayerBar({
                 onPrevious();
               }}
               disabled={history.length === 0}
-              className="p-2 rounded-full text-neutral-400 hover:text-white hover:bg-white/10 disabled:opacity-30 cursor-pointer btn-tactile"
+              className="hidden sm:inline-flex p-2 rounded-full text-neutral-400 hover:text-white hover:bg-white/10 disabled:opacity-30 cursor-pointer btn-tactile"
               title="Önceki Parça (Shift+P)"
             >
               <SkipBack
@@ -372,11 +372,8 @@ export function PlayerBar({
           </div>
         </div>
 
-        {/* Right: Autoplay, Filter, Volume & Expand */}
-        <div className="flex items-center justify-end gap-1.5 sm:gap-2.5 min-w-0 relative">
-          <span className="text-[11px] font-mono text-neutral-400 sm:hidden tabular-nums">
-            {formatDuration(currentPos)}
-          </span>
+        {/* Right: Autoplay, Filter, Volume & Expand (hidden extra items on narrow mobile) */}
+        <div className="hidden sm:flex items-center justify-end gap-1.5 sm:gap-2.5 min-w-0 relative">
 
           <button
             onClick={onToggleAutoplay}

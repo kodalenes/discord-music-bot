@@ -35,6 +35,7 @@ import { LikedTracksView } from "./components/LikedTracksView";
 import { AudioStudioModal } from "./components/AudioStudioModal";
 import { CaseOpeningModal } from "./components/CaseOpeningModal";
 import { CustomPlaylistView } from "./components/CustomPlaylistView";
+import { AutoPlaylistView } from "./components/AutoPlaylistView";
 import { VideoPlayerView } from "./components/VideoPlayerView";
 import { TrackMenuProvider, type ContextTrackInput } from "./components/TrackContextMenu";
 import {
@@ -47,6 +48,7 @@ import { rgbCss } from "./colorPalette";
 import { isTrackLiked } from "./utils";
 import type {
   ArtistProfile,
+  AutoPlaylist,
   ExploreFeed,
   PlaylistDetails,
   SavedPlaylist,
@@ -60,6 +62,7 @@ type ActiveView =
   | { kind: "video" }
   | { kind: "explore" }
   | { kind: "playlists" }
+  | { kind: "autoPlaylist" }
   | { kind: "customPlaylist"; playlistId: string }
   | { kind: "likes" }
   | { kind: "stats" }
@@ -89,6 +92,9 @@ export default function App() {
   const [isLoadingPlaylist, setIsLoadingPlaylist] = useState(false);
   const [exploreFeed, setExploreFeed] = useState<ExploreFeed | null>(null);
   const [isLoadingExplore, setIsLoadingExplore] = useState(false);
+  const [autoPlaylist, setAutoPlaylist] = useState<AutoPlaylist | null>(null);
+  const [isLoadingAutoPlaylist, setIsLoadingAutoPlaylist] = useState(false);
+  const [autoMinPlays, setAutoMinPlays] = useState(4);
   const [isFullPlayerOpen, setIsFullPlayerOpen] = useState(false);
   const [showUsersMenu, setShowUsersMenu] = useState(false);
   const [pastedUrl, setPastedUrl] = useState<string | null>(null);
@@ -125,6 +131,12 @@ export default function App() {
         setExploreFeed={setExploreFeed}
         isLoadingExplore={isLoadingExplore}
         setIsLoadingExplore={setIsLoadingExplore}
+        autoPlaylist={autoPlaylist}
+        setAutoPlaylist={setAutoPlaylist}
+        isLoadingAutoPlaylist={isLoadingAutoPlaylist}
+        setIsLoadingAutoPlaylist={setIsLoadingAutoPlaylist}
+        autoMinPlays={autoMinPlays}
+        setAutoMinPlays={setAutoMinPlays}
         isFullPlayerOpen={isFullPlayerOpen}
         setIsFullPlayerOpen={setIsFullPlayerOpen}
         showUsersMenu={showUsersMenu}
@@ -166,6 +178,12 @@ interface AppShellProps {
   setExploreFeed: React.Dispatch<React.SetStateAction<ExploreFeed | null>>;
   isLoadingExplore: boolean;
   setIsLoadingExplore: React.Dispatch<React.SetStateAction<boolean>>;
+  autoPlaylist: AutoPlaylist | null;
+  setAutoPlaylist: React.Dispatch<React.SetStateAction<AutoPlaylist | null>>;
+  isLoadingAutoPlaylist: boolean;
+  setIsLoadingAutoPlaylist: React.Dispatch<React.SetStateAction<boolean>>;
+  autoMinPlays: number;
+  setAutoMinPlays: React.Dispatch<React.SetStateAction<number>>;
   isFullPlayerOpen: boolean;
   setIsFullPlayerOpen: React.Dispatch<React.SetStateAction<boolean>>;
   showUsersMenu: boolean;
@@ -202,6 +220,12 @@ function AppShell({
   setExploreFeed,
   isLoadingExplore,
   setIsLoadingExplore,
+  autoPlaylist,
+  setAutoPlaylist,
+  isLoadingAutoPlaylist,
+  setIsLoadingAutoPlaylist,
+  autoMinPlays,
+  setAutoMinPlays,
   isFullPlayerOpen,
   setIsFullPlayerOpen,
   showUsersMenu,
@@ -269,6 +293,7 @@ function AppShell({
     setVolume,
     savePlaylist,
     deletePlaylist,
+    getAutoPlaylist,
     getLyrics,
     updateNickname,
   } = socketApi;
@@ -317,7 +342,9 @@ function AppShell({
               ? "#explore"
               : nextView.kind === "playlists"
                 ? "#playlists"
-                : nextView.kind === "customPlaylist"
+                : nextView.kind === "autoPlaylist"
+                  ? "#auto-playlist"
+                  : nextView.kind === "customPlaylist"
                   ? `#custom-playlist/${nextView.playlistId}`
                   : nextView.kind === "likes"
                     ? "#likes"
@@ -380,6 +407,78 @@ function AppShell({
     },
     [loadExplore, navigateTo]
   );
+
+  const loadAutoPlaylist = useCallback(
+    async (minPlays = autoMinPlays) => {
+      setIsLoadingAutoPlaylist(true);
+      const pl = await getAutoPlaylist(minPlays);
+      if (pl) {
+        setAutoPlaylist(pl);
+      }
+      setIsLoadingAutoPlaylist(false);
+      return pl;
+    },
+    [autoMinPlays, getAutoPlaylist, setAutoPlaylist, setIsLoadingAutoPlaylist]
+  );
+
+  const handleOpenAutoPlaylist = useCallback(
+    (pushHistory = true) => {
+      setAutoMinPlays(4);
+      if (pushHistory) {
+        navigateTo({ kind: "autoPlaylist" }, false);
+      } else {
+        setView({ kind: "autoPlaylist" });
+      }
+      void loadAutoPlaylist(4);
+    },
+    [loadAutoPlaylist, navigateTo, setAutoMinPlays, setView]
+  );
+
+  const handlePlayAutoPlaylistRandom = useCallback(
+    async (minPlays = 4) => {
+      const fresh = await getAutoPlaylist(minPlays);
+      if (!fresh || fresh.tracks.length === 0) return;
+      if (minPlays === autoMinPlays) {
+        setAutoPlaylist(fresh);
+      }
+      const uris = fresh.tracks.map((t) => t.uri).filter(Boolean);
+      const [first, ...rest] = uris;
+      if (!first) return;
+      await playNow({ uri: first });
+      if (rest.length > 0) {
+        void addTracks(rest);
+      }
+    },
+    [addTracks, autoMinPlays, getAutoPlaylist, playNow, setAutoPlaylist]
+  );
+
+  const handleSaveAutoAsCustomPlaylist = useCallback(
+    async (pl: AutoPlaylist) => {
+      const res = await createCustomPlaylist({
+        name: pl.name,
+        description: pl.description,
+        thumbnail: pl.tracks[0]?.thumbnail || "",
+        tracks: pl.tracks.map((t) => ({
+          id: t.id,
+          title: t.title,
+          artist: t.artist,
+          thumbnail: t.thumbnail,
+          uri: t.uri,
+          duration: t.duration,
+        })),
+      });
+      if (res.ok && res.playlist) {
+        navigateTo({ kind: "customPlaylist", playlistId: res.playlist.id });
+      }
+    },
+    [createCustomPlaylist, navigateTo]
+  );
+
+  // Keep auto-playlist preview fresh when viewing Listelerim
+  useEffect(() => {
+    if (!isConnected || view.kind !== "playlists") return;
+    void loadAutoPlaylist(4);
+  }, [isConnected, view.kind, stats.totalPlays, loadAutoPlaylist]);
 
   const handleCloneSavedPlaylist = useCallback(
     async (pl: SavedPlaylist) => {
@@ -583,6 +682,8 @@ function AppShell({
         void handleOpenPlaylist(target.idOrUrl, target.isAlbum, false);
       } else if (target.kind === "explore") {
         handleOpenExplore(false);
+      } else if (target.kind === "autoPlaylist") {
+        handleOpenAutoPlaylist(false);
       } else {
         setView(target);
       }
@@ -590,7 +691,12 @@ function AppShell({
 
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [handleOpenArtist, handleOpenPlaylist, handleOpenExplore]);
+  }, [
+    handleOpenArtist,
+    handleOpenPlaylist,
+    handleOpenExplore,
+    handleOpenAutoPlaylist,
+  ]);
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -719,7 +825,10 @@ function AppShell({
       id: "playlists",
       label: "Listelerim",
       icon: ListMusic,
-      active: view.kind === "playlists" || view.kind === "customPlaylist",
+      active:
+        view.kind === "playlists" ||
+        view.kind === "customPlaylist" ||
+        view.kind === "autoPlaylist",
       count: savedPlaylists.length + customPlaylists.length,
       onClick: () => navigateTo({ kind: "playlists" }, false),
     },
@@ -785,7 +894,7 @@ function AppShell({
       onRemoveFromQueue={removeTrack}
       onGoToArtist={(track) => void handleGoToArtist(track)}
     >
-      <div className="relative min-h-screen bg-[#060608] text-[#F5F4F0] flex selection:bg-rose-500/30 selection:text-white overflow-x-clip">
+      <div className="relative min-h-[100dvh] bg-[#060608] text-[#F5F4F0] flex selection:bg-rose-500/30 selection:text-white overflow-x-clip">
         {/* Ambient Cover-Harmonized Stage Wash */}
         <div
           className="pointer-events-none fixed inset-0 transition-all duration-1000 opacity-50 z-0"
@@ -1006,13 +1115,13 @@ function AppShell({
             </div>
           )}
 
-          {/* Top Command Bar */}
-          <header className="sticky top-0 z-[55] bg-[#060608]/85 backdrop-blur-2xl border-b border-white/[0.08] px-4 sm:px-6 lg:px-8 py-3">
-            <div className="max-w-6xl mx-auto flex items-center justify-between gap-3">
+          {/* Top Command Bar (2-row on mobile for full-width search, 1-row on sm+) */}
+          <header className="sticky top-0 z-[55] bg-[#060608]/88 backdrop-blur-2xl border-b border-white/[0.08] px-3.5 sm:px-6 lg:px-8 pt-2.5 sm:py-3 pb-2 pt-safe">
+            <div className="max-w-6xl mx-auto flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 sm:gap-3">
               {/* Mobile Logo */}
               <button
                 onClick={() => navigateTo({ kind: "queue" }, false)}
-                className="flex lg:hidden items-center gap-2 shrink-0 cursor-pointer text-left"
+                className="flex lg:hidden items-center gap-2 shrink-0 cursor-pointer text-left order-1"
               >
                 <img
                   src="/Ikarus_Logo.webp"
@@ -1024,8 +1133,8 @@ function AppShell({
                 </span>
               </button>
 
-              {/* Prominent Search Bar */}
-              <div className="flex-1 max-w-2xl">
+              {/* Prominent Search Bar (full-width second row on mobile) */}
+              <div className="w-full sm:w-auto sm:flex-1 sm:max-w-2xl order-3 sm:order-2">
                 <SearchBar
                   mode={view.kind === "video" ? "video" : "music"}
                   inputId="global-search-input"
@@ -1042,7 +1151,7 @@ function AppShell({
               </div>
 
               {/* Right Quick Status / Voice / Mobile Actions */}
-              <div className="flex items-center gap-2 shrink-0 relative">
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 relative order-2 sm:order-3">
                 <VoiceAssistantControl pin={pin} nickname={nickname} />
                 {playerState.currentTrack && (
                   <button
@@ -1089,7 +1198,7 @@ function AppShell({
                   </button>
 
                   {showUsersMenu && (
-                    <div className="absolute right-0 top-full mt-2 w-64 bg-[#121218]/98 backdrop-blur-xl border border-white/12 rounded-2xl shadow-2xl p-3.5 z-50 space-y-3 animate-modal-pop">
+                    <div className="absolute right-0 top-full mt-2 w-64 max-w-[calc(100vw-2rem)] bg-[#121218]/98 backdrop-blur-xl border border-white/12 rounded-2xl shadow-2xl p-3.5 z-50 space-y-3 animate-modal-pop">
                       <div>
                         <label className="block text-[11px] font-medium text-neutral-400 mb-1.5">
                           Takma adın
@@ -1181,7 +1290,7 @@ function AppShell({
           )}
 
           {/* Main Workspace Canvas */}
-          <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-44 sm:pb-36">
+          <main className="flex-1 max-w-6xl w-full mx-auto px-3.5 sm:px-6 lg:px-8 py-4 sm:py-6 pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] sm:pb-32">
             <div key={viewKey} className="animate-view-enter">
               {view.kind === "queue" && (
                 <Queue
@@ -1263,6 +1372,11 @@ function AppShell({
                 <SavedPlaylists
                   playlists={savedPlaylists}
                   customPlaylists={customPlaylists}
+                  autoPlaylistPreview={autoPlaylist}
+                  onOpenAutoPlaylist={() => handleOpenAutoPlaylist(true)}
+                  onPlayAutoPlaylistRandom={() =>
+                    handlePlayAutoPlaylistRandom(4)
+                  }
                   onSavePlaylist={savePlaylist}
                   onDeletePlaylist={deletePlaylist}
                   onOpenPlaylist={(id) => void handleOpenPlaylist(id, false)}
@@ -1272,6 +1386,26 @@ function AppShell({
                     navigateTo({ kind: "customPlaylist", playlistId })
                   }
                   onCloneSavedPlaylist={handleCloneSavedPlaylist}
+                />
+              )}
+
+              {view.kind === "autoPlaylist" && (
+                <AutoPlaylistView
+                  playlist={autoPlaylist}
+                  isLoading={isLoadingAutoPlaylist}
+                  minPlays={autoMinPlays}
+                  onChangeMinPlays={(next) => {
+                    setAutoMinPlays(next);
+                    void loadAutoPlaylist(next);
+                  }}
+                  onReshuffle={() => void loadAutoPlaylist(autoMinPlays)}
+                  onPlayRandom={() => handlePlayAutoPlaylistRandom(autoMinPlays)}
+                  onAddAll={(uris) => void addTracks(uris)}
+                  onPlayNow={(uri) => void playNow({ uri })}
+                  onPlayNext={(uri) => playNextTrack({ uri })}
+                  onAddTrack={(uri) => addTrack({ uri })}
+                  onSaveAsCustomPlaylist={handleSaveAutoAsCustomPlaylist}
+                  onBack={() => navigateTo({ kind: "playlists" }, false)}
                 />
               )}
 
@@ -1314,6 +1448,7 @@ function AppShell({
                   sessionPlayCount={playerState.sessionPlayCount}
                   onPlayNow={(uri) => void playNow({ uri })}
                   onAddTrack={(uri) => addTrack({ uri })}
+                  onOpenAutoPlaylist={() => handleOpenAutoPlaylist(true)}
                 />
               )}
 
@@ -1379,7 +1514,7 @@ function AppShell({
 
         {/* Quick Paste URL Toast (Ctrl+V) */}
         {pastedUrl && (
-          <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[70] w-[calc(100%-2rem)] max-w-md bg-[#121218]/96 backdrop-blur-2xl border border-white/15 rounded-2xl p-3.5 shadow-2xl space-y-2.5 animate-modal-pop">
+          <div className="fixed bottom-[calc(5.5rem+env(safe-area-inset-bottom,0px))] sm:bottom-24 left-1/2 -translate-x-1/2 z-[70] w-[calc(100%-1.5rem)] max-w-md bg-[#121218]/96 backdrop-blur-2xl border border-white/15 rounded-2xl p-3 sm:p-3.5 shadow-2xl space-y-2.5 animate-modal-pop">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <Link2 className="w-4 h-4 text-rose-400 shrink-0" />
@@ -1400,17 +1535,17 @@ function AppShell({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="grid grid-cols-3 sm:flex items-center gap-1.5 sm:gap-2">
               <button
                 onClick={(e) => {
                   triggerQueueFly(e.currentTarget, "playNow");
                   void playNow({ uri: pastedUrl });
                   setPastedUrl(null);
                 }}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold cursor-pointer btn-tactile"
+                className="flex-1 inline-flex items-center justify-center gap-1 px-2 sm:px-3 py-2 sm:py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[11px] sm:text-xs font-semibold cursor-pointer btn-tactile whitespace-nowrap"
               >
-                <Play className="w-3.5 h-3.5 fill-current" />
-                Hemen Çal
+                <Play className="w-3.5 h-3.5 fill-current shrink-0" />
+                <span>Çal</span>
               </button>
               <button
                 onClick={(e) => {
@@ -1418,10 +1553,10 @@ function AppShell({
                   playNextTrack({ uri: pastedUrl });
                   setPastedUrl(null);
                 }}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer btn-tactile"
+                className="flex-1 inline-flex items-center justify-center gap-1 px-2 sm:px-3 py-2 sm:py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-[11px] sm:text-xs font-semibold cursor-pointer btn-tactile whitespace-nowrap"
               >
-                <ListPlus className="w-3.5 h-3.5" />
-                Sıradaki Çal
+                <ListPlus className="w-3.5 h-3.5 shrink-0" />
+                <span>Sıradaki</span>
               </button>
               <button
                 onClick={(e) => {
@@ -1429,10 +1564,10 @@ function AppShell({
                   addTrack({ uri: pastedUrl });
                   setPastedUrl(null);
                 }}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F5F4F0] text-[#060608] hover:bg-neutral-200 text-xs font-semibold cursor-pointer btn-tactile"
+                className="flex-1 inline-flex items-center justify-center gap-1 px-2 sm:px-3 py-2 sm:py-1.5 rounded-xl bg-[#F5F4F0] text-[#060608] hover:bg-neutral-200 text-[11px] sm:text-xs font-semibold cursor-pointer btn-tactile whitespace-nowrap"
               >
-                <Plus className="w-3.5 h-3.5" />
-                Kuyruğa Ekle
+                <Plus className="w-3.5 h-3.5 shrink-0" />
+                <span>Ekle</span>
               </button>
             </div>
           </div>

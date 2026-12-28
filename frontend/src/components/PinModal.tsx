@@ -42,7 +42,7 @@ export function PinModal({
             "radial-gradient(circle, rgba(225, 29, 72, 0.7) 0%, rgba(124, 58, 237, 0.35) 50%, transparent 75%)",
         }}
       />
-      <div className="w-full max-w-md relative z-10 bg-[#0E0E12]/95 backdrop-blur-2xl border border-white/[0.1] rounded-3xl p-8 shadow-[0_32px_90px_rgba(0,0,0,0.85)] animate-modal-pop">
+      <div className="w-full max-w-md relative z-10 bg-[#0E0E12]/95 backdrop-blur-2xl border border-white/[0.1] rounded-3xl p-6 sm:p-8 shadow-[0_32px_90px_rgba(0,0,0,0.85)] animate-modal-pop">
         <div className="flex flex-col items-center text-center mb-7">
           <img
             src="/Ikarus_Logo.webp"

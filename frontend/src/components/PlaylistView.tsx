@@ -61,7 +61,7 @@ export function PlaylistView({
 
   return (
     <div className="bg-[#0E0E12] border border-white/[0.08] rounded-3xl overflow-hidden flex flex-col shadow-xl">
-      <div className="relative p-6 bg-gradient-to-b from-neutral-800/35 to-[#0E0E12] border-b border-white/[0.07]">
+      <div className="relative p-4 sm:p-6 bg-gradient-to-b from-neutral-800/35 to-[#0E0E12] border-b border-white/[0.07]">
         <button
           onClick={onBack}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/40 hover:bg-black/60 text-neutral-300 hover:text-white text-xs font-medium mb-4 transition-colors cursor-pointer"

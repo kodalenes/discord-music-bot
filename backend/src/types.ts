@@ -238,6 +238,28 @@ export interface CustomPlaylist {
   updatedAt: number;
 }
 
+export interface AutoPlaylistTrack {
+  id: string;
+  key: string;
+  title: string;
+  artist: string;
+  thumbnail: string;
+  uri: string;
+  duration: number;
+  playCount: number;
+  lastPlayedAt: number;
+}
+
+export interface AutoPlaylist {
+  id: "auto:frequently-played";
+  name: string;
+  description: string;
+  minPlays: number;
+  tracks: AutoPlaylistTrack[];
+  totalDurationSeconds: number;
+  generatedAt: number;
+}
+
 export interface VoiceChannelInfo {
   channelName: string;
   listenerCount: number;
@@ -367,6 +389,12 @@ export interface ClientToServerEvents {
     callback: (details: PlaylistDetails | null) => void
   ) => void;
   "playlists:list": (callback: (items: SavedPlaylist[]) => void) => void;
+  "playlists:auto": (
+    optionsOrCallback:
+      | { minPlays?: number }
+      | ((playlist: AutoPlaylist) => void),
+    callback?: (playlist: AutoPlaylist) => void
+  ) => void;
   "playlists:save": (
     urlOrId: string,
     callback: (res: {

@@ -260,17 +260,17 @@ export function SearchBar({
 
       {isOpen && mode === "video" && (
         <div className="absolute top-full left-0 right-0 mt-2 bg-[#0E0E13]/98 backdrop-blur-2xl border border-white/12 rounded-2xl shadow-[0_24px_70px_rgba(0,0,0,0.85)] overflow-hidden z-40 animate-modal-pop">
-          <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-white/[0.08] bg-white/[0.02]">
+          <div className="flex items-center justify-between gap-2 px-3.5 sm:px-4 py-2.5 border-b border-white/[0.08] bg-white/[0.02]">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#F5F4F0]">
               <MonitorPlay className="w-3.5 h-3.5 text-rose-400" />
               YouTube Videoları ({videoResults.length})
             </span>
-            <span className="text-[10px] text-neutral-500">
+            <span className="text-[10px] text-neutral-500 hidden sm:inline">
               Ses Discord&apos;dan çalar
             </span>
           </div>
 
-          <div className="max-h-[460px] overflow-y-auto">
+          <div className="max-h-[60dvh] sm:max-h-[460px] overflow-y-auto">
             {isLoading ? (
               <div className="flex items-center justify-center py-10 text-neutral-400 gap-2 text-sm">
                 <Loader2 className="w-5 h-5 animate-spin text-rose-500" />
@@ -305,7 +305,7 @@ export function SearchBar({
                           onPlayNow(video.uri);
                           setIsOpen(false);
                         }}
-                        className="relative w-24 sm:w-28 aspect-video rounded-lg overflow-hidden bg-[#16161C] shrink-0 shadow cursor-pointer group/thumb btn-tactile"
+                        className="relative w-20 sm:w-28 aspect-video rounded-lg overflow-hidden bg-[#16161C] shrink-0 shadow cursor-pointer group/thumb btn-tactile"
                         title="Hemen İzle"
                       >
                         {video.thumbnail ? (
@@ -427,7 +427,7 @@ export function SearchBar({
       {isOpen && mode === "music" && (
         <div className="absolute top-full left-0 right-0 mt-2 bg-[#0E0E13]/98 backdrop-blur-2xl border border-white/12 rounded-2xl shadow-[0_24px_70px_rgba(0,0,0,0.85)] overflow-hidden z-40 animate-modal-pop">
           {/* Tabs */}
-          <div className="flex items-center gap-1 px-3 pt-2.5 pb-2 border-b border-white/[0.08] bg-white/[0.02]">
+          <div className="flex items-center gap-1 px-3 pt-2.5 pb-2 border-b border-white/[0.08] bg-white/[0.02] overflow-x-auto no-scrollbar whitespace-nowrap">
             <button
               onClick={() => setActiveTab("tracks")}
               className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
@@ -460,7 +460,7 @@ export function SearchBar({
             </button>
           </div>
 
-          <div className="max-h-[420px] overflow-y-auto">
+          <div className="max-h-[60dvh] sm:max-h-[420px] overflow-y-auto">
             {isLoading ? (
               <div className="flex items-center justify-center py-10 text-neutral-400 gap-2 text-sm">
                 <Loader2 className="w-5 h-5 animate-spin text-rose-500" />
@@ -582,7 +582,7 @@ export function SearchBar({
                         <button
                           onClick={(e) => handleAdd(item, e.currentTarget)}
                           disabled={isAdded}
-                          className={`shrink-0 flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer btn-tactile ${
+                          className={`shrink-0 flex items-center gap-1 p-2 sm:px-3 sm:py-1.5 rounded-full text-xs font-semibold cursor-pointer btn-tactile ${
                             isAdded
                               ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 animate-btn-pop"
                               : "bg-white/10 hover:bg-[#F5F4F0] text-white hover:text-[#060608]"
@@ -592,12 +592,12 @@ export function SearchBar({
                           {isAdded ? (
                             <>
                               <Check className="w-3.5 h-3.5" />
-                              <span>Eklendi</span>
+                              <span className="hidden sm:inline">Eklendi</span>
                             </>
                           ) : (
                             <>
                               <Plus className="w-3.5 h-3.5" />
-                              <span>Ekle</span>
+                              <span className="hidden sm:inline">Ekle</span>
                             </>
                           )}
                         </button>

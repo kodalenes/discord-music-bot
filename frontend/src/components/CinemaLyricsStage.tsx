@@ -370,7 +370,7 @@ export function CinemaLyricsStage({
       </div>
 
       {/* Right Stage: Giant Kinetic Typography Lyrics */}
-      <div className="w-full flex-1 h-[420px] lg:h-[calc(100vh-156px)] flex flex-col relative">
+      <div className="w-full flex-1 h-[54dvh] min-h-[300px] sm:h-[420px] lg:h-[calc(100dvh-132px)] flex flex-col relative pb-6 lg:pb-0">
         {lyricsData && (
           <div className="flex items-center justify-end gap-2 pb-2 shrink-0 flex-wrap">
             {displayLines.length > 0 && (
@@ -443,7 +443,7 @@ export function CinemaLyricsStage({
             </div>
           ) : lyricsData ? (
             displayLines.length > 0 ? (
-              <div className="py-40 space-y-5 pr-4 sm:pr-8">
+              <div className="py-16 sm:py-40 space-y-4 sm:space-y-5 pr-2 sm:pr-8 overflow-x-hidden">
                 {displayLines.map((line, idx) => {
                   const isLineActive = idx === activeLyricIndex;
                   const dist =

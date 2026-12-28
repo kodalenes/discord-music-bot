@@ -22,10 +22,44 @@
     color: var(--ink-primary);
     font-family: var(--font-sans);
     overflow-x: hidden;
+    overscroll-behavior-y: contain;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button,
+  a,
+  [role="button"] {
+    touch-action: manipulation;
   }
 
   h1, h2, h3, .font-display {
     font-family: var(--font-display);
+  }
+}
+
+/* Mobile utility classes: hide scrollbars & respect notched safe-areas */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+/* Prevent iOS Safari auto-zoom when focusing inputs on narrow phones */
+@media (max-width: 639px) {
+  input:not([type="range"]),
+  select,
+  textarea {
+    font-size: 16px !important;
   }
 }
 

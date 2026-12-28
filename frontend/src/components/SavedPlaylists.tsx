@@ -6,14 +6,20 @@ import {
   FolderPlus,
   ListMusic,
   Loader2,
+  Play,
   Plus,
+  Shuffle,
+  Sparkles,
   Trash2,
 } from "lucide-react";
-import type { CustomPlaylist, SavedPlaylist } from "../types";
+import type { AutoPlaylist, CustomPlaylist, SavedPlaylist } from "../types";
 
 interface SavedPlaylistsProps {
   playlists: SavedPlaylist[];
   customPlaylists: CustomPlaylist[];
+  autoPlaylistPreview: AutoPlaylist | null;
+  onOpenAutoPlaylist: () => void;
+  onPlayAutoPlaylistRandom: () => Promise<void>;
   onSavePlaylist: (
     urlOrId: string
   ) => Promise<{ ok: boolean; playlist?: SavedPlaylist; error?: string }>;
@@ -31,6 +37,9 @@ interface SavedPlaylistsProps {
 export function SavedPlaylists({
   playlists,
   customPlaylists,
+  autoPlaylistPreview,
+  onOpenAutoPlaylist,
+  onPlayAutoPlaylistRandom,
   onSavePlaylist,
   onDeletePlaylist,
   onOpenPlaylist,
@@ -48,6 +57,7 @@ export function SavedPlaylists({
   const [isCreating, setIsCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [cloningId, setCloningId] = useState<string | null>(null);
+  const [isStartingAuto, setIsStartingAuto] = useState(false);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -88,8 +98,94 @@ export function SavedPlaylists({
     }
   };
 
+  const autoTracks = autoPlaylistPreview?.tracks ?? [];
+
   return (
     <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
+      {/* Featured Auto-Generated Playlist Card */}
+      <div className="xl:col-span-2 relative overflow-hidden bg-gradient-to-r from-rose-950/45 via-[#13121a] to-amber-950/35 border border-amber-400/25 rounded-3xl p-4 sm:p-5 shadow-xl">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+          <button
+            onClick={onOpenAutoPlaylist}
+            className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl overflow-hidden bg-[#16161C] shrink-0 border border-amber-400/25 shadow-2xl cursor-pointer group"
+            title="Otomatik Listeyi Aç"
+          >
+            {autoTracks.length >= 4 ? (
+              <div className="grid grid-cols-2 grid-rows-2 w-full h-full group-hover:scale-105 transition-transform duration-300">
+                {autoTracks.slice(0, 4).map((t, i) => (
+                  <img
+                    key={`${t.id}-${i}`}
+                    src={t.thumbnail}
+                    alt=""
+                    className="w-full h-full object-cover"
+                  />
+                ))}
+              </div>
+            ) : autoTracks[0]?.thumbnail ? (
+              <img
+                src={autoTracks[0].thumbnail}
+                alt="Otomatik Favori Karışımı"
+                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+              />
+            ) : (
+              <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-rose-500/20 to-amber-500/20 text-amber-300">
+                <Shuffle className="w-8 h-8" />
+              </div>
+            )}
+          </button>
+
+          <button
+            onClick={onOpenAutoPlaylist}
+            className="min-w-0 flex-1 text-left cursor-pointer group"
+          >
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-amber-300">
+              <Sparkles className="w-3.5 h-3.5" />
+              Otomatik Liste · Rastgele Sıralama
+            </span>
+            <h2 className="font-display text-lg sm:text-xl font-bold text-[#F5F4F0] group-hover:text-amber-200 transition-colors mt-0.5 truncate">
+              Otomatik Favori Karışımı
+            </h2>
+            <p className="text-xs text-neutral-300 mt-1">
+              3&apos;ten fazla kez açılan{" "}
+              <span className="font-semibold text-white">
+                {autoPlaylistPreview ? `${autoTracks.length} şarkı` : "şarkılar"}
+              </span>{" "}
+              otomatik toplanır, her seferinde rastgele sıralanır.
+            </p>
+          </button>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={async () => {
+                if (isStartingAuto) return;
+                setIsStartingAuto(true);
+                try {
+                  await onPlayAutoPlaylistRandom();
+                } finally {
+                  setIsStartingAuto(false);
+                }
+              }}
+              disabled={isStartingAuto || (autoPlaylistPreview !== null && autoTracks.length === 0)}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-full bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white text-xs font-semibold cursor-pointer shadow-lg shadow-rose-600/25 btn-tactile"
+            >
+              {isStartingAuto ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Play className="w-3.5 h-3.5 fill-current" />
+              )}
+              <span>Rastgele Çal</span>
+            </button>
+            <button
+              onClick={onOpenAutoPlaylist}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer btn-tactile"
+            >
+              <span>Aç</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      </div>
+
       {/* Custom Editable Playlists */}
       <div className="bg-[#0E0E12] border border-white/[0.08] rounded-3xl p-5 sm:p-6 shadow-xl space-y-5">
         <div>

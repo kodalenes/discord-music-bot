@@ -212,8 +212,8 @@ export function ExploreView({
   return (
     <div className="space-y-6">
       {/* Top Spotlight + Refresh Header */}
-      <section className="bg-[#0E0E12] border border-white/[0.08] rounded-3xl p-5 sm:p-6 shadow-xl space-y-5">
-        <div className="flex items-center justify-between gap-3">
+      <section className="bg-[#0E0E12] border border-white/[0.08] rounded-3xl p-4 sm:p-6 shadow-xl space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <Sparkles className="w-5 h-5 text-amber-400" />
             <div>

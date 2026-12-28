@@ -258,14 +258,14 @@ export function CaseOpeningModal({
 
   return (
     <div
-      className="fixed inset-0 z-[90] bg-black/85 backdrop-blur-lg flex items-center justify-center p-4"
+      className="fixed inset-0 z-[90] bg-black/85 backdrop-blur-lg flex items-center justify-center p-2.5 sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget && phase !== "spinning") onClose();
       }}
     >
-      <div className="w-full max-w-4xl bg-gradient-to-b from-[#141720] via-[#0E1016] to-[#080A0F] border border-white/12 rounded-3xl shadow-2xl overflow-hidden text-[#F5F4F0] animate-modal-pop">
+      <div className="w-full max-w-4xl max-h-[92dvh] overflow-y-auto bg-gradient-to-b from-[#141720] via-[#0E1016] to-[#080A0F] border border-white/12 rounded-2xl sm:rounded-3xl shadow-2xl text-[#F5F4F0] animate-modal-pop">
         {/* Top CS2 Header Bar */}
-        <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-white/10 bg-black/30">
+        <div className="flex items-center justify-between gap-2 px-4 sm:px-6 py-3.5 sm:py-4 border-b border-white/10 bg-black/30">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-400 to-orange-600 flex items-center justify-center shadow-lg shadow-amber-500/20">
               <Sparkles className="w-5 h-5 text-black" />
@@ -306,7 +306,7 @@ export function CaseOpeningModal({
         </div>
 
         {/* Main Content */}
-        <div className="p-5 sm:p-7 space-y-6">
+        <div className="p-4 sm:p-7 space-y-5 sm:space-y-6">
           {phase === "loading" && (
             <div className="h-52 rounded-2xl bg-[#0c0e14] border border-white/10 flex flex-col items-center justify-center gap-3">
               <Loader2 className="w-8 h-8 animate-spin text-amber-400" />
@@ -415,8 +415,8 @@ export function CaseOpeningModal({
                   </div>
 
                   {/* Side Edge Vignettes */}
-                  <div className="pointer-events-none absolute inset-y-0 left-0 w-24 bg-gradient-to-r from-[#0b0d13] to-transparent z-10" />
-                  <div className="pointer-events-none absolute inset-y-0 right-0 w-24 bg-gradient-to-l from-[#0b0d13] to-transparent z-10" />
+                  <div className="pointer-events-none absolute inset-y-0 left-0 w-10 sm:w-24 bg-gradient-to-r from-[#0b0d13] to-transparent z-10" />
+                  <div className="pointer-events-none absolute inset-y-0 right-0 w-10 sm:w-24 bg-gradient-to-l from-[#0b0d13] to-transparent z-10" />
 
                   {/* Center Golden Laser Needle */}
                   <div

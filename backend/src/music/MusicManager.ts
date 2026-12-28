@@ -18,6 +18,7 @@ import {
 import { config } from "../config.js";
 import type {
   AudioFilterPreset,
+  AutoPlaylist,
   CustomAudioSettings,
   DislikedTrack,
   LikedTrack,
@@ -1235,6 +1236,13 @@ export class MusicManager {
 
   public getStats(): ListeningStats {
     return this.statsStore.getSummary();
+  }
+
+  public getAutoPlaylist(
+    minPlays?: number,
+    dislikedTracks?: DislikedTrack[]
+  ): AutoPlaylist {
+    return this.statsStore.getAutoPlaylist({ minPlays, dislikedTracks });
   }
 
   public setDislikedTracks(items: DislikedTrack[]): void {

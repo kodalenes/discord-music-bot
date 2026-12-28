@@ -7,6 +7,7 @@ import {
   Music2,
   Play,
   Plus,
+  Shuffle,
   UserCheck,
 } from "lucide-react";
 import type { ListeningStats } from "../types";
@@ -19,6 +20,7 @@ interface StatsViewProps {
   sessionPlayCount: number;
   onPlayNow: (uri: string) => void;
   onAddTrack: (uri: string) => void;
+  onOpenAutoPlaylist: () => void;
 }
 
 function formatTotalListeningTime(totalSeconds: number): string {
@@ -35,6 +37,7 @@ export function StatsView({
   sessionPlayCount,
   onPlayNow,
   onAddTrack,
+  onOpenAutoPlaylist,
 }: StatsViewProps) {
   const { openTrackMenu } = useTrackMenu();
   const { triggerQueueFly, isTrackCurrent, isPlaying } = useActionFeedback();
@@ -46,7 +49,7 @@ export function StatsView({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex items-center gap-2.5">
           <BarChart3 className="w-5 h-5 text-red-400" />
           <div>
@@ -58,9 +61,18 @@ export function StatsView({
             </p>
           </div>
         </div>
-        <span className="text-[11px] font-mono text-neutral-400 bg-white/5 border border-white/10 px-2.5 py-1 rounded-full">
-          Bu oturum: {sessionPlayCount} şarkı
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={onOpenAutoPlaylist}
+            className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-200 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 px-3 py-1.5 rounded-full transition-colors cursor-pointer btn-tactile"
+          >
+            <Shuffle className="w-3.5 h-3.5" />
+            <span>Otomatik Favori Listesi</span>
+          </button>
+          <span className="text-[11px] font-mono text-neutral-400 bg-white/5 border border-white/10 px-2.5 py-1 rounded-full">
+            Bu oturum: {sessionPlayCount} şarkı
+          </span>
+        </div>
       </div>
 
       {/* Top 4 Summary Cards */}

@@ -446,6 +446,23 @@ export function createServer(getMusicManager: () => MusicManager): AppServer {
       callback(playlistsStore.list());
     });
 
+    socket.on("playlists:auto", (optionsOrCallback, maybeCallback) => {
+      const callback =
+        typeof optionsOrCallback === "function"
+          ? optionsOrCallback
+          : maybeCallback;
+      const minPlays =
+        typeof optionsOrCallback === "object" && optionsOrCallback !== null
+          ? optionsOrCallback.minPlays
+          : undefined;
+
+      const autoPlaylist = manager.getAutoPlaylist(
+        minPlays,
+        dislikesStore.list()
+      );
+      callback?.(autoPlaylist);
+    });
+
     socket.on("playlists:save", async (urlOrId, callback) => {
       try {
         const trimmed = urlOrId.trim();

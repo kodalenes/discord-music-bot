@@ -998,7 +998,7 @@ export function VideoPlayerView({
       </div>
 
       {/* Main Video Stage Card */}
-      <div className="rounded-3xl bg-[#0E0E12]/95 border border-white/[0.09] overflow-hidden shadow-[0_24px_80px_rgba(0,0,0,0.65)]">
+      <div className="rounded-2xl sm:rounded-3xl bg-[#0E0E12]/95 border border-white/[0.09] overflow-hidden shadow-[0_24px_80px_rgba(0,0,0,0.65)]">
         {/* 16:9 Stage Container */}
         <div
           ref={stageRef}
@@ -1143,15 +1143,17 @@ export function VideoPlayerView({
         </div>
 
         {/* Synchronized Custom Controls Bar */}
-        <div className="p-4 sm:p-5 space-y-4 border-t border-white/[0.07] bg-[#0B0B10]">
+        <div className="p-3.5 sm:p-5 space-y-3.5 sm:space-y-4 border-t border-white/[0.07] bg-[#0B0B10]">
           {/* Seek Bar */}
           {currentTrack && !isLive && (
-            <div className="space-y-1.5">
-              <div className="relative h-2 rounded-full bg-white/10 group">
-                <div
-                  className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-rose-500 to-rose-400"
-                  style={{ width: `${progressPct}%` }}
-                />
+            <div className="space-y-1">
+              <div className="relative h-5 sm:h-3 flex items-center group">
+                <div className="w-full h-1.5 sm:h-2 rounded-full bg-white/10 relative overflow-hidden">
+                  <div
+                    className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-rose-500 to-rose-400"
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </div>
                 <input
                   type="range"
                   min={0}
@@ -1471,7 +1473,7 @@ export function VideoPlayerView({
                         : `${syncOffsetMs} ms`}
                     </span>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                     <button
                       onClick={() =>
                         setSyncOffsetMs((v) => Math.max(-5000, v - 250))
@@ -1484,7 +1486,7 @@ export function VideoPlayerView({
                       onClick={() =>
                         setSyncOffsetMs((v) => Math.max(-5000, v - 50))
                       }
-                      className="p-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-neutral-200 cursor-pointer"
+                      className="p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-neutral-200 cursor-pointer"
                       title="-50ms"
                     >
                       <Minus className="w-3.5 h-3.5" />
@@ -1496,14 +1498,14 @@ export function VideoPlayerView({
                       step={50}
                       value={syncOffsetMs}
                       onChange={(e) => setSyncOffsetMs(Number(e.target.value))}
-                      className="flex-1 accent-indigo-500 cursor-pointer"
+                      className="flex-1 min-w-[110px] accent-indigo-500 cursor-pointer"
                       aria-label="Senkron gecikme ofseti"
                     />
                     <button
                       onClick={() =>
                         setSyncOffsetMs((v) => Math.min(5000, v + 50))
                       }
-                      className="p-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-neutral-200 cursor-pointer"
+                      className="p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-neutral-200 cursor-pointer"
                       title="+50ms"
                     >
                       <Plus className="w-3.5 h-3.5" />
