@@ -46,7 +46,7 @@ import type {
   SavedPlaylist,
 } from "../types";
 import { rgbCss, type CoverPalette } from "../colorPalette";
-import { formatDuration } from "../utils";
+import { formatDuration, extractYouTubeVideoId } from "../utils";
 import { AUDIO_PRESET_LIST } from "./AudioStudioModal";
 import { useTrackMenu } from "./TrackContextMenu";
 import { useActionFeedback } from "./ActionFeedback";
@@ -148,6 +148,9 @@ export function FullPlayer({
     history,
     isPlaying,
     position,
+    positionMs,
+    receivedAt,
+    audioSettings,
     volume,
     loopMode,
     autoplay,
@@ -161,7 +164,6 @@ export function FullPlayer({
     useState<ReactorIntensity>("extreme");
   const [scenePreset, setScenePreset] = useState<VisualScenePreset>("auto");
   const [showAudioMenu, setShowAudioMenu] = useState(false);
-  const [dismissLiveHint, setDismissLiveHint] = useState(false);
   const [isSeeking, setIsSeeking] = useState(false);
   const [localSeekPos, setLocalSeekPos] = useState(0);
   const [previousVolume, setPreviousVolume] = useState(volume || 80);
@@ -175,21 +177,30 @@ export function FullPlayer({
   const chromaRightRef = useRef<HTMLImageElement | null>(null);
   const spectrumBarRefs = useRef<(HTMLSpanElement | null)[]>([]);
 
+  const currentVideoId = currentTrack?.uri
+    ? extractYouTubeVideoId(currentTrack.uri)
+    : null;
+
   const {
     subscribe: subscribeAudioFrame,
     sourceMode: audioSourceMode,
     statusError: audioStatusError,
+    syncOffsetMs,
+    setSyncOffsetMs,
     clearError: clearAudioError,
-    startSystemAudio,
     startMicAudio,
-    stopLiveAudio,
+    stopMicAudio,
   } = useAudioReactor({
     active: isOpen,
     isPlaying,
     audioFilter,
     intensity: reactorIntensity,
     trackId: currentTrack?.id ?? "",
+    videoId: currentVideoId,
     position,
+    positionMs,
+    receivedAt,
+    playbackSpeed: audioSettings?.speed ?? 1.0,
     duration: currentTrack?.duration ?? 0,
   });
 
@@ -609,89 +620,118 @@ export function FullPlayer({
         </div>
 
         <div className="flex items-center justify-end gap-1.5 sm:gap-2 shrink-0 relative">
-          {/* Live Audio Source Picker (System/Discord or Mic) */}
+          {/* Auto Audio Sync Status & Optional Sync Offset / Mic Menu */}
           <div className="relative">
             <button
               onClick={() => setShowAudioMenu((prev) => !prev)}
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-semibold border cursor-pointer btn-tactile ${
-                audioSourceMode !== "sim"
-                  ? "bg-emerald-500/20 border-emerald-400/45 text-emerald-300 shadow-[0_0_16px_rgba(16,185,129,0.25)]"
-                  : "bg-white/[0.06] border-white/12 text-neutral-200 hover:bg-white/[0.14]"
+                audioSourceMode === "auto" || audioSourceMode === "mic"
+                  ? "bg-emerald-500/20 border-emerald-400/45 text-emerald-300 shadow-[0_0_16px_rgba(16,185,129,0.22)]"
+                  : audioSourceMode === "analyzing"
+                    ? "bg-sky-500/20 border-sky-400/40 text-sky-200"
+                    : "bg-white/[0.06] border-white/12 text-neutral-200 hover:bg-white/[0.14]"
               }`}
-              title="Gerçek Discord/Sistem sesini veya mikrofonu bağla"
+              title="Otomatik şarkı bas/ritim senkronizasyonu ve ayarları"
             >
-              <span
-                className={`w-2 h-2 rounded-full ${
-                  audioSourceMode !== "sim"
-                    ? "bg-emerald-400 animate-pulse"
-                    : "bg-amber-400/80"
-                }`}
-              />
+              {audioSourceMode === "analyzing" ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-300" />
+              ) : (
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    audioSourceMode === "auto" || audioSourceMode === "mic"
+                      ? "bg-emerald-400 animate-pulse"
+                      : "bg-amber-400/80"
+                  }`}
+                />
+              )}
               <Activity className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">
-                {audioSourceMode === "system"
-                  ? "Canlı Sistem"
-                  : audioSourceMode === "mic"
-                    ? "Canlı Mik"
-                    : "Canlı Ses"}
+                {audioSourceMode === "auto"
+                  ? "Oto Senkron"
+                  : audioSourceMode === "analyzing"
+                    ? "Analiz..."
+                    : audioSourceMode === "mic"
+                      ? "Canlı Mik"
+                      : "Simülasyon"}
               </span>
             </button>
 
             {showAudioMenu && (
-              <div className="absolute right-0 mt-2 w-60 rounded-2xl bg-[#111117]/95 backdrop-blur-xl border border-white/12 shadow-2xl p-2 z-50 space-y-1">
-                <div className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
-                  Gerçek Bas & Ritim Kaynağı
+              <div className="absolute right-0 mt-2 w-64 rounded-2xl bg-[#111117]/95 backdrop-blur-xl border border-white/12 shadow-2xl p-2.5 z-50 space-y-2">
+                <div className="px-1.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                  Otomatik Şarkı Senkronu
                 </div>
-                <button
-                  onClick={() => {
-                    setShowAudioMenu(false);
-                    void startSystemAudio();
-                  }}
-                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-left transition-colors cursor-pointer ${
-                    audioSourceMode === "system"
-                      ? "bg-emerald-500/20 text-emerald-200"
-                      : "text-neutral-200 hover:bg-white/10"
-                  }`}
-                >
-                  <MonitorSpeaker className="w-4 h-4 shrink-0 text-emerald-400" />
-                  <div>
-                    <div>Sistem / Discord Sesi</div>
-                    <div className="text-[10px] text-neutral-400">
-                      Sıfır gecikme, tam bas senkronu
+                <div className="px-2 py-1.5 rounded-xl bg-white/[0.05] text-[11px] text-neutral-300">
+                  {audioSourceMode === "auto"
+                    ? "Şarkının gerçek bas, kick ve drop haritasına otomatik kilitli."
+                    : audioSourceMode === "analyzing"
+                      ? "Şarkının gerçek ses dalgası analiz ediliyor..."
+                      : audioSourceMode === "mic"
+                        ? "Mikrofon üzerinden canlı dinleniyor."
+                        : "Bu şarkı için otomatik analiz bekleniyor."}
+                </div>
+
+                {/* Fine Sync Offset for Discord Audio Latency */}
+                {audioSourceMode !== "mic" && (
+                  <div className="px-1.5 pt-1 space-y-1">
+                    <div className="flex items-center justify-between text-[11px] text-neutral-300">
+                      <span>Discord Gecikme Ayarı</span>
+                      <span className="font-mono text-emerald-300">
+                        {syncOffsetMs > 0 ? `+${syncOffsetMs}` : syncOffsetMs} ms
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        onClick={() =>
+                          setSyncOffsetMs((v) => Math.max(-600, v - 50))
+                        }
+                        className="flex-1 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold cursor-pointer"
+                      >
+                        -50ms
+                      </button>
+                      <button
+                        onClick={() => setSyncOffsetMs(0)}
+                        className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-[11px] text-neutral-400 cursor-pointer"
+                      >
+                        Sıfırla
+                      </button>
+                      <button
+                        onClick={() =>
+                          setSyncOffsetMs((v) => Math.min(600, v + 50))
+                        }
+                        className="flex-1 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold cursor-pointer"
+                      >
+                        +50ms
+                      </button>
                     </div>
                   </div>
-                </button>
-                <button
-                  onClick={() => {
-                    setShowAudioMenu(false);
-                    void startMicAudio();
-                  }}
-                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-left transition-colors cursor-pointer ${
-                    audioSourceMode === "mic"
-                      ? "bg-emerald-500/20 text-emerald-200"
-                      : "text-neutral-200 hover:bg-white/10"
-                  }`}
-                >
-                  <Mic className="w-4 h-4 shrink-0 text-sky-400" />
-                  <div>
-                    <div>Mikrofon ile Dinle</div>
-                    <div className="text-[10px] text-neutral-400">
-                      Hoparlör veya telefon için
-                    </div>
-                  </div>
-                </button>
-                {audioSourceMode !== "sim" && (
-                  <button
-                    onClick={() => {
-                      setShowAudioMenu(false);
-                      stopLiveAudio();
-                    }}
-                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs font-medium text-rose-300 hover:bg-rose-500/15 transition-colors cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                    <span>Canlı Sesi Kapat (Simülasyon)</span>
-                  </button>
                 )}
+
+                <div className="border-t border-white/10 pt-1.5">
+                  {audioSourceMode === "mic" ? (
+                    <button
+                      onClick={() => {
+                        setShowAudioMenu(false);
+                        stopMicAudio();
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs font-medium text-emerald-300 hover:bg-emerald-500/15 transition-colors cursor-pointer"
+                    >
+                      <MonitorSpeaker className="w-3.5 h-3.5" />
+                      <span>Otomatik Senkrona Dön</span>
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => {
+                        setShowAudioMenu(false);
+                        void startMicAudio();
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs font-medium text-neutral-300 hover:bg-white/10 transition-colors cursor-pointer"
+                    >
+                      <Mic className="w-3.5 h-3.5 text-sky-400" />
+                      <span>İsteğe Bağlı: Mikrofonla Dinle</span>
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -762,8 +802,8 @@ export function FullPlayer({
         </div>
       </div>
 
-      {/* Non-intrusive Live Audio Hint Banner */}
-      {audioStatusError ? (
+      {/* Non-intrusive Audio Error Banner */}
+      {audioStatusError && (
         <div className="relative z-20 mx-auto mt-2 px-3.5 py-1.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-100 text-xs flex items-center gap-2 backdrop-blur-md">
           <span>{audioStatusError}</span>
           <button
@@ -774,39 +814,6 @@ export function FullPlayer({
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
-      ) : (
-        audioSourceMode === "sim" &&
-        isPlaying &&
-        !dismissLiveHint && (
-          <div className="relative z-20 mx-auto mt-2 px-3 py-1.5 rounded-full bg-black/55 border border-white/12 text-neutral-200 text-xs flex items-center gap-2 backdrop-blur-md shadow-lg">
-            <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
-            <span className="hidden sm:inline">
-              Gerçek Discord sesine kilitlemek için:
-            </span>
-            <button
-              onClick={() => void startSystemAudio()}
-              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-400/45 text-emerald-200 font-semibold cursor-pointer transition-colors"
-            >
-              <MonitorSpeaker className="w-3 h-3" />
-              <span>Sistem Sesi Bağla</span>
-            </button>
-            <button
-              onClick={() => void startMicAudio()}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 hover:bg-white/20 text-neutral-200 font-medium cursor-pointer transition-colors"
-              title="Mikrofon ile dinle"
-            >
-              <Mic className="w-3 h-3" />
-              <span>Mik</span>
-            </button>
-            <button
-              onClick={() => setDismissLiveHint(true)}
-              className="p-0.5 rounded-full hover:bg-white/15 text-neutral-400 hover:text-white cursor-pointer"
-              aria-label="Gizle"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )
       )}
 
       {/* Main Content */}

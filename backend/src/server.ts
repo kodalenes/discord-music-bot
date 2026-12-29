@@ -11,6 +11,7 @@ import { SavedPlaylistsStore } from "./music/SavedPlaylistsStore.js";
 import { YoutubeBrowseService } from "./music/YoutubeBrowseService.js";
 import { VoiceService } from "./voice/VoiceService.js";
 import { registerVoiceRoutes } from "./voice/registerVoiceRoutes.js";
+import { registerAudioAnalyzeRoute } from "./music/registerAudioAnalyzeRoute.js";
 import type {
   ClientToServerEvents,
   ListeningStats,
@@ -110,6 +111,7 @@ export function createServer(getMusicManager: () => MusicManager): AppServer {
     voiceConfig: config.voice,
   });
   registerVoiceRoutes(app, voiceService, config.appAccessPin);
+  registerAudioAnalyzeRoute(app, config.appAccessPin);
 
   io.on("connection", (socket: TypedSocket) => {
     const rawNick =

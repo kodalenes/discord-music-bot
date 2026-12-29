@@ -1,18 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AudioFilterPreset } from "../types";
+import {
+  getCachedBeatMap,
+  loadTrackBeatMap,
+  type TrackBeatMap,
+} from "../audio/trackBeatAnalyzer";
 
-export type AudioSourceMode = "sim" | "system" | "mic";
+export type AudioSourceMode = "auto" | "analyzing" | "sim" | "mic";
 export type ReactorIntensity = "normal" | "extreme" | "chaos";
 export type MusicalPhase = "ambient" | "groove" | "buildup" | "drop";
 
 export interface AudioReactorFrame {
-  /** 0..1 sub-bass (20-95 Hz) */
+  /** 0..1 sub-bass (45-95 Hz) */
   subBass: number;
   /** 0..1 punchy bass / kick (45-190 Hz) */
   bass: number;
-  /** 0..1 mids / vocals (250-2200 Hz) */
+  /** 0..1 mids / vocals (280-2200 Hz) */
   mid: number;
-  /** 0..1 highs / hi-hats / snare air (2200-12000 Hz) */
+  /** 0..1 highs / hi-hats / snare air (2200-10000 Hz) */
   treble: number;
   /** 0..1 weighted overall energy */
   energy: number;
@@ -32,13 +37,13 @@ export interface AudioReactorFrame {
   shakeRot: number;
   /** Elapsed time in seconds */
   time: number;
-  /** Current musical section/mood detected from audio (or song structure) */
+  /** Current musical section/mood detected from real track audio */
   phase: MusicalPhase;
-  /** Increments on major drops/section shifts so visuals can morph scenes */
+  /** Increments on major drops/section shifts so visuals morph scenes */
   sceneEpoch: number;
   /** 26-band normalized spectrum (0..1) — mutated in place */
   bars: Float32Array;
-  /** True when fed by real Web Audio AnalyserNode */
+  /** True when fed by real track BeatMap or live mic */
   isLive: boolean;
   /** True when a new beat triggered on this exact frame */
   beatTriggered: boolean;
@@ -47,7 +52,10 @@ export interface AudioReactorFrame {
 }
 
 const BAR_COUNT = 26;
-const FFT_SIZE = 1024; // 512 frequency bins (~46.8 Hz per bin at 48kHz) — razor-sharp bass separation, <0.1ms
+const FFT_SIZE = 1024;
+const PHASE_LOOKUP: MusicalPhase[] = ["ambient", "groove", "buildup", "drop"];
+// Discord voice typically trails Lavalink's position by ~150ms
+const DEFAULT_DISCORD_LATENCY_SEC = 0.16;
 
 export function createEmptyReactorFrame(): AudioReactorFrame {
   return {
@@ -95,7 +103,11 @@ interface UseAudioReactorOptions {
   audioFilter: AudioFilterPreset;
   intensity: ReactorIntensity;
   trackId: string;
+  videoId: string | null;
   position: number;
+  positionMs?: number;
+  receivedAt?: number;
+  playbackSpeed?: number;
   duration: number;
 }
 
@@ -107,15 +119,22 @@ export function useAudioReactor({
   audioFilter,
   intensity,
   trackId,
+  videoId,
   position,
+  positionMs,
+  receivedAt,
+  playbackSpeed = 1.0,
   duration,
 }: UseAudioReactorOptions) {
   const [sourceMode, setSourceMode] = useState<AudioSourceMode>("sim");
   const [statusError, setStatusError] = useState<string | null>(null);
+  const [syncOffsetMs, setSyncOffsetMs] = useState<number>(0);
 
   const frameRef = useRef<AudioReactorFrame>(createEmptyReactorFrame());
   const subscribersRef = useRef<Set<FrameSubscriber>>(new Set());
+  const beatMapRef = useRef<TrackBeatMap | null>(null);
 
+  // Optional manual mic capture refs
   const audioCtxRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -135,7 +154,11 @@ export function useAudioReactor({
     trackId,
     trackSeed: hashTrackId(trackId || "none"),
     position,
+    positionMs: positionMs ?? Math.round(position * 1000),
+    receivedAt: receivedAt ?? Date.now(),
+    playbackSpeed,
     duration,
+    syncOffsetMs,
   });
 
   useEffect(() => {
@@ -150,13 +173,29 @@ export function useAudioReactor({
       trackId,
       trackSeed: nextSeed,
       position,
+      positionMs: positionMs ?? Math.round(position * 1000),
+      receivedAt: receivedAt ?? Date.now(),
+      playbackSpeed,
       duration,
+      syncOffsetMs,
     };
-    // Shift scene epoch when switching to a new track so each song has a fresh visual identity
     if (trackId && trackId !== prevTrackId) {
       frameRef.current.sceneEpoch = nextSeed % 5;
     }
-  }, [active, isPlaying, audioFilter, intensity, sourceMode, trackId, position, duration]);
+  }, [
+    active,
+    isPlaying,
+    audioFilter,
+    intensity,
+    sourceMode,
+    trackId,
+    position,
+    positionMs,
+    receivedAt,
+    playbackSpeed,
+    duration,
+    syncOffsetMs,
+  ]);
 
   const subscribe = useCallback((fn: FrameSubscriber) => {
     subscribersRef.current.add(fn);
@@ -165,7 +204,7 @@ export function useAudioReactor({
     };
   }, []);
 
-  const stopLiveAudio = useCallback(() => {
+  const stopMicAudio = useCallback(() => {
     if (streamRef.current) {
       for (const track of streamRef.current.getTracks()) {
         track.stop();
@@ -176,7 +215,7 @@ export function useAudioReactor({
       try {
         analyserRef.current.disconnect();
       } catch {
-        // ignore disconnect errors
+        // ignore
       }
       analyserRef.current = null;
     }
@@ -184,29 +223,70 @@ export function useAudioReactor({
       void audioCtxRef.current.close().catch(() => {});
       audioCtxRef.current = null;
     }
-    setSourceMode("sim");
+    setSourceMode(beatMapRef.current ? "auto" : "sim");
   }, []);
 
-  const attachStream = useCallback(
-    async (stream: MediaStream, mode: "system" | "mic") => {
-      stopLiveAudio();
+  // AUTOMATIC REAL TRACK AUDIO ANALYSIS — runs with zero user clicks whenever videoId changes!
+  useEffect(() => {
+    if (!active || !videoId) {
+      beatMapRef.current = null;
+      return;
+    }
 
-      const audioTracks = stream.getAudioTracks();
-      if (audioTracks.length === 0) {
-        for (const t of stream.getTracks()) t.stop();
-        setStatusError(
-          mode === "system"
-            ? 'Ses paylaşımı bulunamadı. Pencere seçerken "Sesi paylaş" kutucuğunu işaretle.'
-            : "Mikrofon sesi alınamadı."
-        );
-        return false;
-      }
+    // If user explicitly turned on microphone, keep microphone active
+    if (analyserRef.current) return;
 
-      // Immediately stop video tracks from getDisplayMedia so zero screen-capture overhead runs
-      for (const videoTrack of stream.getVideoTracks()) {
-        videoTrack.stop();
-        stream.removeTrack(videoTrack);
+    const cached = getCachedBeatMap(videoId);
+    if (cached) {
+      beatMapRef.current = cached;
+      setSourceMode("auto");
+      return;
+    }
+
+    const pin = localStorage.getItem("muzik_pin") || "";
+    if (!pin) {
+      beatMapRef.current = null;
+      setSourceMode("sim");
+      return;
+    }
+
+    const controller = new AbortController();
+    beatMapRef.current = null;
+    setSourceMode("analyzing");
+
+    void loadTrackBeatMap(videoId, pin, controller.signal).then((map) => {
+      if (controller.signal.aborted) return;
+      if (analyserRef.current) return; // mic took over
+      if (map) {
+        beatMapRef.current = map;
+        setSourceMode("auto");
+      } else {
+        beatMapRef.current = null;
+        setSourceMode("sim");
       }
+    });
+
+    return () => {
+      controller.abort();
+    };
+  }, [active, videoId]);
+
+  const startMicAudio = useCallback(async () => {
+    setStatusError(null);
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setStatusError("Tarayıcı mikrofon erişimini desteklemiyor.");
+      return false;
+    }
+    try {
+      stopMicAudio();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        },
+        video: false,
+      });
 
       const AudioCtxCtor =
         window.AudioContext ||
@@ -223,73 +303,20 @@ export function useAudioReactor({
       analyser.smoothingTimeConstant = 0.65;
       analyser.minDecibels = -88;
       analyser.maxDecibels = -16;
-
-      // Connect source -> analyser ONLY (never to ctx.destination to avoid echo/feedback)
       source.connect(analyser);
 
       audioCtxRef.current = ctx;
       analyserRef.current = analyser;
       streamRef.current = stream;
 
-      audioTracks[0].addEventListener(
+      stream.getAudioTracks()[0]?.addEventListener(
         "ended",
-        () => {
-          stopLiveAudio();
-        },
+        () => stopMicAudio(),
         { once: true }
       );
 
-      setStatusError(null);
-      setSourceMode(mode);
+      setSourceMode("mic");
       return true;
-    },
-    [stopLiveAudio]
-  );
-
-  const startSystemAudio = useCallback(async () => {
-    setStatusError(null);
-    if (!navigator.mediaDevices?.getDisplayMedia) {
-      setStatusError(
-        "Bu tarayıcı sistem/sekme sesi yakalamayı desteklemiyor. Mikrofon modunu dene."
-      );
-      return false;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: true,
-        audio: {
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-        } as MediaTrackConstraints,
-      });
-      return await attachStream(stream, "system");
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "NotAllowedError") {
-        setStatusError(null);
-      } else {
-        setStatusError("Sistem sesi bağlanamadı. Mikrofon modunu deneyebilirsin.");
-      }
-      return false;
-    }
-  }, [attachStream]);
-
-  const startMicAudio = useCallback(async () => {
-    setStatusError(null);
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setStatusError("Tarayıcı mikrofon erişimini desteklemiyor.");
-      return false;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-        },
-        video: false,
-      });
-      return await attachStream(stream, "mic");
     } catch (err) {
       if (err instanceof DOMException && err.name === "NotAllowedError") {
         setStatusError("Mikrofon izni reddedildi.");
@@ -298,15 +325,15 @@ export function useAudioReactor({
       }
       return false;
     }
-  }, [attachStream]);
+  }, [stopMicAudio]);
 
   useEffect(() => {
     return () => {
-      stopLiveAudio();
+      stopMicAudio();
     };
-  }, [stopLiveAudio]);
+  }, [stopMicAudio]);
 
-  // Single shared 60fps requestAnimationFrame loop — completely stopped when !active
+  // Single shared 60fps requestAnimationFrame loop — completely halted when !active
   useEffect(() => {
     if (!active) return;
 
@@ -317,19 +344,18 @@ export function useAudioReactor({
     let animId = 0;
     let lastNow = performance.now();
 
-    // Rolling adaptive averages for real-time onset & musical phase detection
-    let fluxAvg = 0.05;
-    let bassAvg = 0.18;
-    let energyAvg = 0.18;
+    let fluxAvg = 0.1;
+    let bassAvg = 0.2;
+    let energyAvg = 0.2;
     let energySlope = 0;
-    let prevEnergyAvg = 0.18;
+    let prevEnergyAvg = 0.2;
     let lastBeatMs = 0;
     let lastDropMs = 0;
     let lastSceneSwitchMs = 0;
     let simBeatPhase = 0;
     let simBeatCount = 0;
 
-    // Pre-computed logarithmic bin ranges for 26 spectrum bars over 512 bins
+    // Pre-computed logarithmic bin ranges for optional mic 512-bin FFT
     const barBinStart = new Int16Array(BAR_COUNT);
     const barBinEnd = new Int16Array(BAR_COUNT);
     for (let i = 0; i < BAR_COUNT; i++) {
@@ -358,7 +384,11 @@ export function useAudioReactor({
         intensity: mode,
         trackSeed,
         position: trackPos,
+        positionMs: srvPosMs,
+        receivedAt: srvRecvAt,
+        playbackSpeed: speed,
         duration: trackDur,
+        syncOffsetMs: userOffsetMs,
       } = configRef.current;
 
       const gain = prefersReducedMotion ? 0.18 : INTENSITY_GAIN[mode];
@@ -368,8 +398,7 @@ export function useAudioReactor({
       frame.dropTriggered = false;
 
       const analyser = analyserRef.current;
-      const isLive = Boolean(analyser);
-      frame.isLive = isLive;
+      const beatMap = beatMapRef.current;
 
       let rawSub = 0;
       let rawBass = 0;
@@ -377,17 +406,17 @@ export function useAudioReactor({
       let rawTreble = 0;
       let bassFlux = 0;
       let snareFlux = 0;
+      let mapPhase: MusicalPhase | null = null;
 
-      if (isLive && analyser) {
+      // =====================================================================
+      // SOURCE 1: LIVE MICROPHONE (Optional manual override)
+      // =====================================================================
+      if (analyser) {
+        frame.isLive = true;
         const data = freqDataRef.current;
         const prev = prevFreqDataRef.current;
         analyser.getByteFrequencyData(data);
 
-        // At 48kHz / 1024 FFT, each bin ≈ 46.875 Hz:
-        // Sub-bass (45-95 Hz): bins 1..2
-        // Kick / Punch (45-190 Hz): bins 1..4
-        // Mid / Vocals (280-2200 Hz): bins 6..47
-        // Treble / Hi-hat (2200-11500 Hz): bins 48..245
         rawSub = (data[1] * 0.62 + data[2] * 0.38) / 255;
         rawBass =
           (data[1] * 0.32 + data[2] * 0.34 + data[3] * 0.22 + data[4] * 0.12) /
@@ -401,7 +430,6 @@ export function useAudioReactor({
         for (let i = 48; i <= 220; i++) trebleSum += data[i];
         rawTreble = trebleSum / (173 * 255);
 
-        // Half-wave rectified spectral flux for razor-sharp kick & snare onset detection
         for (let i = 1; i <= 6; i++) {
           const diff = data[i] - prev[i];
           if (diff > 0) bassFlux += diff;
@@ -414,10 +442,8 @@ export function useAudioReactor({
         }
         snareFlux /= 73 * 255;
 
-        // Copy current spectrum into prev buffer (zero allocation)
         prev.set(data);
 
-        // Update 26 spectrum bars directly in-place
         for (let i = 0; i < BAR_COUNT; i++) {
           let maxVal = 0;
           const start = barBinStart[i];
@@ -428,8 +454,57 @@ export function useAudioReactor({
           const norm = Math.min(1, (maxVal / 255) * (1 + (i / BAR_COUNT) * 0.42));
           frame.bars[i] = frame.bars[i] * 0.4 + norm * 0.6;
         }
-      } else if (playing) {
-        // Track-aware dynamic song-structure simulation (intro -> verse -> buildup -> drop -> breakdown)
+      }
+
+      // =====================================================================
+      // SOURCE 2: AUTOMATIC REAL TRACK PCM BEATMAP (100% Zero-Click Sync!)
+      // =====================================================================
+      else if (beatMap && playing) {
+        frame.isLive = true;
+
+        // High-precision interpolated playback timestamp synced to Discord/Lavalink
+        const elapsedSec = Math.max(0, (Date.now() - srvRecvAt) * 0.001) * speed;
+        const rawSec =
+          srvRecvAt > 0 ? srvPosMs * 0.001 + elapsedSec : trackPos;
+        const syncedSec = Math.max(
+          0,
+          rawSec - DEFAULT_DISCORD_LATENCY_SEC + userOffsetMs * 0.001
+        );
+
+        const exactFrame = syncedSec / beatMap.hopSec;
+        const f0 = Math.min(
+          beatMap.frameCount - 1,
+          Math.max(0, Math.floor(exactFrame))
+        );
+        const f1 = Math.min(beatMap.frameCount - 1, f0 + 1);
+        const frac = exactFrame - f0;
+        const invFrac = 1 - frac;
+
+        rawSub = beatMap.subBass[f0] * invFrac + beatMap.subBass[f1] * frac;
+        rawBass = beatMap.bass[f0] * invFrac + beatMap.bass[f1] * frac;
+        rawMid = beatMap.mid[f0] * invFrac + beatMap.mid[f1] * frac;
+        rawTreble = beatMap.treble[f0] * invFrac + beatMap.treble[f1] * frac;
+        // Use max flux across neighboring frames so no sharp drum transient is ever skipped
+        bassFlux = Math.max(beatMap.beatFlux[f0], beatMap.beatFlux[f1]);
+        snareFlux = Math.max(beatMap.snareFlux[f0], beatMap.snareFlux[f1]);
+        mapPhase = PHASE_LOOKUP[beatMap.phase[f0]] ?? "groove";
+        frame.phase = mapPhase;
+
+        const row0 = f0 * BAR_COUNT;
+        const row1 = f1 * BAR_COUNT;
+        for (let i = 0; i < BAR_COUNT; i++) {
+          const v =
+            (beatMap.bars[row0 + i] * invFrac + beatMap.bars[row1 + i] * frac) /
+            255;
+          frame.bars[i] = frame.bars[i] * 0.35 + v * 0.65;
+        }
+      }
+
+      // =====================================================================
+      // SOURCE 3: BRIEF FALLBACK WHILE TRACK IS ANALYZING (~1s) OR NON-YT
+      // =====================================================================
+      else if (playing) {
+        frame.isLive = false;
         const isBassPreset =
           filter === "bassboost" || filter === "subbass" || filter === "club";
         const isFastPreset =
@@ -437,7 +512,6 @@ export function useAudioReactor({
         const isSlowPreset =
           filter === "vaporwave" || filter === "lofi" || filter === "soft";
 
-        // Per-song unique BPM (92..148) derived from trackSeed + filter
         const seedBpm = 96 + (trackSeed % 44);
         const bpm = isFastPreset
           ? Math.max(134, seedBpm + 16)
@@ -447,18 +521,18 @@ export function useAudioReactor({
               ? Math.max(122, seedBpm)
               : seedBpm;
 
-        const progress = trackDur > 10 ? (trackPos % trackDur) / trackDur : (frame.time % 90) / 90;
-        // Song structural energy curve: quiet intro, groove verse, buildup, big drop, breakdown, final drop
-        let sectionEnergy = 0.65;
+        const progress =
+          trackDur > 10 ? (trackPos % trackDur) / trackDur : (frame.time % 90) / 90;
+        let sectionEnergy = 0.62;
         let simPhase: MusicalPhase = "groove";
         if (progress < 0.08 || (progress > 0.52 && progress < 0.62) || progress > 0.94) {
           sectionEnergy = 0.25;
           simPhase = "ambient";
         } else if ((progress >= 0.2 && progress < 0.27) || (progress >= 0.62 && progress < 0.69)) {
-          sectionEnergy = 0.62 + ((progress % 0.07) / 0.07) * 0.35;
+          sectionEnergy = 0.65;
           simPhase = "buildup";
         } else if ((progress >= 0.27 && progress < 0.46) || (progress >= 0.69 && progress < 0.88)) {
-          sectionEnergy = 1.0;
+          sectionEnergy = 0.95;
           simPhase = "drop";
         }
         frame.phase = simPhase;
@@ -466,63 +540,42 @@ export function useAudioReactor({
         const beatsPerSec = bpm / 60;
         const prevPhase = simBeatPhase;
         simBeatPhase = (simBeatPhase + dt * beatsPerSec) % 1;
-        if (simBeatPhase < prevPhase) {
-          simBeatCount = (simBeatCount + 1) % 32;
-        }
+        if (simBeatPhase < prevPhase) simBeatCount = (simBeatCount + 1) % 32;
 
         const kickEnv = Math.exp(-simBeatPhase * 7.2);
-        const isKickBeat =
-          simPhase === "ambient"
-            ? simBeatCount % 4 === 0
-            : simPhase === "buildup"
-              ? true
-              : simBeatCount % 2 === 0 || simPhase === "drop";
+        const isKickBeat = simPhase === "ambient" ? simBeatCount % 4 === 0 : true;
+        const bassMult = (isBassPreset ? 1.15 : isSlowPreset ? 0.75 : 1.0) * sectionEnergy;
 
-        const bassMult = (isBassPreset ? 1.2 : isSlowPreset ? 0.75 : 1.0) * sectionEnergy;
-        rawSub = Math.min(1, (isKickBeat ? kickEnv * 0.92 : 0.15) * bassMult);
-        rawBass = Math.min(
-          1,
-          ((isKickBeat ? kickEnv * 0.95 : 0.18) + Math.sin(frame.time * 3.8) * 0.08) *
-            bassMult
-        );
-        rawMid =
-          (0.22 + Math.abs(Math.sin(frame.time * 2.7 + (trackSeed % 7))) * 0.45) *
-          (0.45 + sectionEnergy * 0.55);
-        rawTreble =
-          (0.14 + Math.exp(-((simBeatPhase * 2) % 1) * 11) * 0.55) *
-          (simPhase === "buildup" ? 1.25 : sectionEnergy);
-
-        bassFlux = simBeatPhase < 0.08 && isKickBeat ? 0.22 * sectionEnergy : 0;
-        snareFlux =
-          Math.abs(simBeatPhase - 0.5) < 0.06 && simPhase !== "ambient"
-            ? 0.2 * sectionEnergy
-            : 0;
+        rawSub = Math.min(1, (isKickBeat ? kickEnv * 0.88 : 0.14) * bassMult);
+        rawBass = Math.min(1, (isKickBeat ? kickEnv * 0.9 : 0.16) * bassMult);
+        rawMid = (0.24 + Math.abs(Math.sin(frame.time * 2.7)) * 0.4) * sectionEnergy;
+        rawTreble = (0.14 + Math.exp(-((simBeatPhase * 2) % 1) * 11) * 0.5) * sectionEnergy;
+        bassFlux = simBeatPhase < 0.08 && isKickBeat ? 0.35 * sectionEnergy : 0;
+        snareFlux = Math.abs(simBeatPhase - 0.5) < 0.06 ? 0.25 * sectionEnergy : 0;
 
         for (let i = 0; i < BAR_COUNT; i++) {
           const frac = i / (BAR_COUNT - 1);
-          const bandEnergy =
-            frac < 0.28 ? rawBass : frac < 0.65 ? rawMid : rawTreble;
-          const wave =
-            0.55 + 0.45 * Math.sin(frame.time * (4.5 + i * 0.5) + i * 0.8 + (trackSeed % 11));
-          const target = Math.min(1, bandEnergy * wave);
-          frame.bars[i] = frame.bars[i] * 0.45 + target * 0.55;
+          const bandEnergy = frac < 0.28 ? rawBass : frac < 0.65 ? rawMid : rawTreble;
+          const wave = 0.55 + 0.45 * Math.sin(frame.time * (4.5 + i * 0.5) + i * 0.8);
+          frame.bars[i] = frame.bars[i] * 0.45 + Math.min(1, bandEnergy * wave) * 0.55;
         }
       } else {
+        frame.isLive = false;
         frame.phase = "ambient";
         for (let i = 0; i < BAR_COUNT; i++) {
           frame.bars[i] *= 0.84;
         }
       }
 
-      // Smooth bands (snappy attack, clean release)
-      frame.subBass += (rawSub - frame.subBass) * (rawSub > frame.subBass ? 0.68 : 0.18);
-      frame.bass += (rawBass - frame.bass) * (rawBass > frame.bass ? 0.68 : 0.18);
-      frame.mid += (rawMid - frame.mid) * (rawMid > frame.mid ? 0.52 : 0.16);
-      frame.treble += (rawTreble - frame.treble) * (rawTreble > frame.treble ? 0.58 : 0.22);
+      // Smooth bands (snappy attack, crisp release)
+      frame.subBass += (rawSub - frame.subBass) * (rawSub > frame.subBass ? 0.72 : 0.2);
+      frame.bass += (rawBass - frame.bass) * (rawBass > frame.bass ? 0.72 : 0.2);
+      frame.mid += (rawMid - frame.mid) * (rawMid > frame.mid ? 0.55 : 0.18);
+      frame.treble += (rawTreble - frame.treble) * (rawTreble > frame.treble ? 0.6 : 0.24);
 
       const rawEnergy =
         rawBass * 0.44 + rawSub * 0.22 + rawMid * 0.2 + rawTreble * 0.14;
-      frame.energy += (rawEnergy - frame.energy) * 0.3;
+      frame.energy += (rawEnergy - frame.energy) * 0.32;
 
       // Rolling baselines
       fluxAvg = fluxAvg * 0.92 + bassFlux * 0.08;
@@ -531,8 +584,8 @@ export function useAudioReactor({
       energyAvg = energyAvg * 0.96 + rawEnergy * 0.04;
       energySlope = energySlope * 0.9 + (energyAvg - prevEnergyAvg) * 60 * 0.1;
 
-      // Live Musical Phase Classification (so quiet verses stay calm & drops explode!)
-      if (isLive) {
+      // If using live mic (no pre-computed mapPhase), classify phase online
+      if (analyser && !mapPhase) {
         if (energyAvg < 0.22 && rawBass < 0.32) {
           frame.phase = "ambient";
         } else if (rawBass > 0.62 && energyAvg > 0.46) {
@@ -545,38 +598,42 @@ export function useAudioReactor({
       }
 
       // Snare impulse
-      if (snareFlux > 0.095) {
-        frame.snare = Math.min(1, snareFlux * 4.5);
+      if (snareFlux > (beatMap ? 0.48 : 0.1)) {
+        frame.snare = Math.min(1, beatMap ? snareFlux : snareFlux * 4.5);
       }
 
-      // Beat & Drop Trigger (Spectral Flux + Bass Threshold)
-      const minBeatInterval = isLive ? 170 : 210;
-      const fluxTrigger = isLive
-        ? bassFlux > Math.max(0.045, fluxAvg * 1.55) && rawBass > 0.26
-        : bassFlux > 0.09 && rawBass > 0.24;
+      // Beat & Drop Onset Trigger
+      const minBeatInterval = 175;
+      const isBeatMapSource = Boolean(beatMap && !analyser && playing);
+      const fluxTrigger = isBeatMapSource
+        ? bassFlux > Math.max(0.32, fluxAvg * 1.42) && rawBass > 0.28
+        : analyser
+          ? bassFlux > Math.max(0.045, fluxAvg * 1.55) && rawBass > 0.26
+          : bassFlux > 0.12 && rawBass > 0.24;
 
-      if ((isLive || playing) && fluxTrigger && now - lastBeatMs > minBeatInterval) {
+      if ((analyser || playing) && fluxTrigger && now - lastBeatMs > minBeatInterval) {
         lastBeatMs = now;
-        const beatStrength = Math.min(1, 0.55 + rawBass * 0.55 + bassFlux * 1.5);
-        frame.beat = beatStrength;
+        frame.beat = Math.min(1, 0.55 + rawBass * 0.45 + (isBeatMapSource ? bassFlux * 0.35 : bassFlux * 1.5));
         frame.beatTriggered = true;
 
         // Heavy Drop Detection
-        const isDrop =
-          rawBass > (isLive ? 0.58 : 0.68) &&
-          (rawBass - bassAvg > 0.11 || bassFlux > fluxAvg * 2.1) &&
-          now - lastDropMs > 1100;
+        const isDrop = isBeatMapSource
+          ? (frame.phase === "drop" || rawBass > 0.72) &&
+            (bassFlux > Math.max(0.55, fluxAvg * 1.75) || rawBass - bassAvg > 0.14) &&
+            now - lastDropMs > 1050
+          : rawBass > 0.62 &&
+            (rawBass - bassAvg > 0.12 || bassFlux > fluxAvg * 2.1) &&
+            now - lastDropMs > 1100;
 
         if (isDrop) {
           lastDropMs = now;
           frame.drop = 1.0;
           frame.dropTriggered = true;
-          frame.phase = "drop";
-          frame.flash = Math.min(1, 0.72 * gain);
+          frame.flash = Math.min(1, 0.74 * gain);
           frame.chroma = Math.min(1, 0.95 * gain);
 
-          // Automatically morph visual scene on major drops (at most once every 9s)
-          if (now - lastSceneSwitchMs > 9000) {
+          // Automatically morph visual scene on major drops (at most once every 10s)
+          if (now - lastSceneSwitchMs > 10000) {
             lastSceneSwitchMs = now;
             frame.sceneEpoch = (frame.sceneEpoch + 1) % 5;
           }
@@ -585,7 +642,7 @@ export function useAudioReactor({
           frame.chroma = Math.max(frame.chroma, Math.min(0.45, 0.22 * gain));
         }
 
-        // Only shake camera on strong kicks/drops — never during calm ambient sections!
+        // Camera shake on strong kicks/drops — never during calm ambient sections!
         if (frame.phase !== "ambient") {
           const shakeMag =
             (isDrop ? 16 : frame.phase === "drop" ? 8.5 : 4.2) *
@@ -630,9 +687,10 @@ export function useAudioReactor({
     subscribe,
     sourceMode,
     statusError,
+    syncOffsetMs,
+    setSyncOffsetMs,
     clearError: useCallback(() => setStatusError(null), []),
-    startSystemAudio,
     startMicAudio,
-    stopLiveAudio,
+    stopMicAudio,
   };
 }
