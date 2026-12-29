@@ -3,6 +3,8 @@ import { ClientType, Innertube } from "youtubei.js";
 
 const VIDEO_ID_REGEX = /^[a-zA-Z0-9_-]{11}$/;
 const MAX_AUDIO_BYTES = 14 * 1024 * 1024; // 14 MB
+const IOS_USER_AGENT =
+  "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)";
 
 interface CachedAudioUrl {
   url: string;
@@ -136,6 +138,7 @@ export function registerAudioAnalyzeRoute(
       const upstream = await fetch(resolved.url, {
         signal: abortController.signal,
         headers: {
+          "User-Agent": IOS_USER_AGENT,
           Range: `bytes=0-${MAX_AUDIO_BYTES - 1}`,
         },
       });
