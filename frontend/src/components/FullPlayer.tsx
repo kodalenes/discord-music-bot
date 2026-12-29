@@ -520,43 +520,25 @@ export function FullPlayer({
           : "translate-y-8 opacity-0 pointer-events-none"
       }`}
     >
-      {/* Dynamic Cover-Art Ambient Stage */}
+      {/* Dynamic Cover-Art Ambient Stage (GPU-lightweight — zero heavy CSS filter: blur() over live canvas!) */}
       <div className="absolute inset-0 pointer-events-none overflow-hidden">
-        {currentTrack?.thumbnail && (
+        {currentTrack?.thumbnail && !vjBgEnabled && stageMode !== "vj" && (
           <img
             key={currentTrack.thumbnail}
             src={currentTrack.thumbnail}
             alt=""
-            className="w-full h-full object-cover blur-[110px] scale-125 opacity-30 transition-all duration-1000"
+            className="w-full h-full object-cover blur-[64px] scale-115 opacity-28 transition-all duration-1000"
           />
         )}
 
-        {/* Harmonized Living Aurora Mesh */}
-        <div
-          className={`absolute -left-24 top-10 w-[520px] h-[520px] rounded-full blur-[130px] transition-all duration-1000 animate-aurora-a ${
-            isPlaying ? "opacity-55" : "opacity-25 paused-anim"
-          }`}
-          style={{
-            background: `radial-gradient(circle, ${rgbCss(palette.primary, 0.85)} 0%, transparent 70%)`,
-          }}
-        />
-        <div
-          className={`absolute left-[18%] bottom-6 w-[460px] h-[460px] rounded-full blur-[130px] transition-all duration-1000 animate-aurora-b ${
-            isPlaying ? "opacity-45" : "opacity-20 paused-anim"
-          }`}
-          style={{
-            background: `radial-gradient(circle, ${rgbCss(palette.secondary, 0.8)} 0%, transparent 70%)`,
-          }}
-        />
         <div
           className="absolute inset-0 transition-all duration-700"
           style={{
-            background: `radial-gradient(circle at 26% 44%, ${rgbCss(palette.primary, 0.16)} 0%, rgba(7, 7, 10, 0.84) 55%, rgba(6, 6, 8, 0.97) 100%)`,
+            background: `radial-gradient(circle at 26% 44%, ${rgbCss(palette.primary, 0.24)} 0%, ${rgbCss(palette.secondary, 0.12)} 42%, rgba(6, 6, 8, 0.96) 100%)`,
           }}
         />
-        <div className="absolute inset-0 studio-grain opacity-40" />
 
-        {/* Audio-Reactive VJ Particle, Laser & Shockwave Canvas (only mounted when open!) */}
+        {/* Audio-Reactive Volumetric Smoke & Atmosphere Canvas (only mounted when open!) */}
         {isOpen && (vjBgEnabled || stageMode === "vj") && (
           <VisualizerCanvas
             palette={palette}
@@ -571,7 +553,7 @@ export function FullPlayer({
       </div>
 
       {/* Top Header */}
-      <div className="relative z-30 flex items-center justify-between gap-2 px-3 sm:px-8 py-2.5 sm:py-3.5 border-b border-white/[0.08] bg-black/25 backdrop-blur-md">
+      <div className="relative z-30 flex items-center justify-between gap-2 px-3 sm:px-8 py-2.5 sm:py-3.5 border-b border-white/[0.08] bg-[#060608]/80">
         <button
           onClick={onClose}
           className="inline-flex items-center gap-2 px-2.5 sm:px-3.5 py-2 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/10 text-white text-xs font-semibold cursor-pointer btn-tactile shrink-0"
@@ -582,7 +564,7 @@ export function FullPlayer({
         </button>
 
         {/* Stage Mode Switcher */}
-        <div className="inline-flex items-center gap-0.5 sm:gap-1 p-1 rounded-full bg-white/[0.06] border border-white/[0.1] backdrop-blur-xl overflow-x-auto no-scrollbar max-w-full">
+        <div className="inline-flex items-center gap-0.5 sm:gap-1 p-1 rounded-full bg-white/[0.07] border border-white/[0.1] overflow-x-auto no-scrollbar max-w-full">
           <button
             onClick={() => setStageMode("stage")}
             className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer btn-tactile shrink-0 ${
@@ -876,12 +858,12 @@ export function FullPlayer({
           onSeekToLine={(seconds) => onSeek(seconds)}
         />
       ) : (
-      <div
-        ref={stageShakeRef}
-        className="relative z-10 flex-1 overflow-y-auto lg:overflow-hidden w-full max-w-7xl mx-auto px-4 sm:px-8 lg:px-10 py-6 flex flex-col lg:flex-row gap-8 lg:gap-12 items-center will-change-transform"
-      >
-        {/* Left: Living Color-Reactive Cover Art Stage & Controls */}
-        <div className="w-full lg:flex-1 flex flex-col items-center justify-center space-y-6">
+      <div className="relative z-10 flex-1 overflow-y-auto lg:overflow-hidden w-full max-w-7xl mx-auto px-4 sm:px-8 lg:px-10 py-6 flex flex-col lg:flex-row gap-8 lg:gap-12 items-center">
+        {/* Left: Living Color-Reactive Cover Art Stage & Controls (Shake applied ONLY here — avoids re-blurring Queue panel!) */}
+        <div
+          ref={stageShakeRef}
+          className="w-full lg:flex-1 flex flex-col items-center justify-center space-y-6 will-change-transform"
+        >
           {/* Cover Art Pedestal */}
           <div
             key={`${currentTrack?.id ?? "none"}-${isOpen ? "open" : "closed"}`}
@@ -907,13 +889,13 @@ export function FullPlayer({
               </>
             )}
 
-            {/* Deep Color Bloom Halo (Bass-Reactive GPU Scale & Opacity) */}
+            {/* Deep Color Bloom Halo (Lightweight radial gradient — zero heavy CSS filter: blur()!) */}
             <div
               ref={haloRef}
-              className="absolute w-72 h-72 sm:w-96 sm:h-96 rounded-full blur-[68px] pointer-events-none will-change-transform"
+              className="absolute w-80 h-80 sm:w-[440px] sm:h-[440px] rounded-full pointer-events-none will-change-transform"
               style={{
                 opacity: isPlaying ? 0.65 : 0.3,
-                background: `radial-gradient(circle at 35% 35%, ${rgbCss(palette.primary, 0.85)} 0%, ${rgbCss(palette.secondary, 0.6)} 50%, transparent 78%)`,
+                background: `radial-gradient(circle, ${rgbCss(palette.primary, 0.72)} 0%, ${rgbCss(palette.secondary, 0.38)} 42%, transparent 72%)`,
               }}
             />
 
@@ -1053,7 +1035,7 @@ export function FullPlayer({
                           ref={(el) => {
                             spectrumBarRefs.current[idx] = el;
                           }}
-                          className="flex-1 h-full rounded-full origin-bottom will-change-transform"
+                          className="flex-1 h-full rounded-full origin-bottom"
                           style={{
                             transform: "scaleY(0.1)",
                             background: `linear-gradient(to top, ${primary}, ${highlight})`,
@@ -1355,7 +1337,7 @@ export function FullPlayer({
 
         {/* Right: Queue / Lyrics / Playlists Panel (hidden in pure VJ stage mode) */}
         {stageMode === "stage" && (
-        <div className="w-full lg:w-[480px] xl:w-[530px] shrink-0 flex flex-col h-[52dvh] min-h-[360px] lg:h-[calc(100dvh-116px)] mb-6 lg:mb-0 bg-[#0A0A0E]/70 backdrop-blur-2xl border border-white/[0.09] rounded-3xl overflow-hidden shadow-[0_24px_70px_rgba(0,0,0,0.65)]">
+        <div className="w-full lg:w-[480px] xl:w-[530px] shrink-0 flex flex-col h-[52dvh] min-h-[360px] lg:h-[calc(100dvh-116px)] mb-6 lg:mb-0 bg-[#0A0A0E]/88 border border-white/[0.09] rounded-3xl overflow-hidden shadow-[0_24px_70px_rgba(0,0,0,0.65)]">
           {/* Tabs */}
           <div className="flex items-center gap-1 p-2 sm:p-2.5 border-b border-white/[0.08] bg-white/[0.02]">
             <button
