@@ -3,9 +3,9 @@ import { ClientType, Innertube } from "youtubei.js";
 
 const VIDEO_ID_REGEX = /^[a-zA-Z0-9_-]{11}$/;
 const MAX_AUDIO_BYTES = 14 * 1024 * 1024; // 14 MB
-const CHUNK_SIZE = 256 * 1024; // 256 KB chunks — googlevideo.com returns 403 on oversized single Range requests
-const IOS_USER_AGENT =
-  "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)";
+const CHUNK_SIZE = 512 * 1024; // 512 KB chunks for fast streaming
+const VISIONOS_USER_AGENT =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15";
 
 interface CachedAudioUrl {
   url: string;
@@ -15,19 +15,19 @@ interface CachedAudioUrl {
 }
 
 const urlCache = new Map<string, CachedAudioUrl>();
-let iosYtPromise: Promise<Innertube> | null = null;
+let visionOsYtPromise: Promise<Innertube> | null = null;
 
-function getIosClient(): Promise<Innertube> {
-  if (!iosYtPromise) {
-    iosYtPromise = Innertube.create({
-      client_type: ClientType.IOS,
-      retrieve_player: true,
+function getAudioClient(): Promise<Innertube> {
+  if (!visionOsYtPromise) {
+    visionOsYtPromise = Innertube.create({
+      client_type: ClientType.VISIONOS,
+      retrieve_player: false,
     }).catch((err) => {
-      iosYtPromise = null;
+      visionOsYtPromise = null;
       throw err;
     });
   }
-  return iosYtPromise;
+  return visionOsYtPromise;
 }
 
 async function resolveAudioStreamUrl(
@@ -45,7 +45,7 @@ async function resolveAudioStreamUrl(
   }
 
   try {
-    const yt = await getIosClient();
+    const yt = await getAudioClient();
     const info = await yt.getBasicInfo(videoId);
     const formats = info.streaming_data?.adaptive_formats ?? [];
     const audioFormats = formats
@@ -142,7 +142,7 @@ export function registerAudioAnalyzeRoute(
       const firstResp = await fetch(resolved.url, {
         signal: abortController.signal,
         headers: {
-          "User-Agent": IOS_USER_AGENT,
+          "User-Agent": VISIONOS_USER_AGENT,
           Range: `bytes=0-${firstEnd}`,
         },
       });
@@ -187,7 +187,7 @@ export function registerAudioAnalyzeRoute(
         const chunkResp = await fetch(resolved.url, {
           signal: abortController.signal,
           headers: {
-            "User-Agent": IOS_USER_AGENT,
+            "User-Agent": VISIONOS_USER_AGENT,
             Range: `bytes=${offset}-${chunkEnd}`,
           },
         });
