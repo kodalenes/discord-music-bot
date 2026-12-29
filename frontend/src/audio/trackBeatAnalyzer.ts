@@ -3,7 +3,7 @@ import { API_URL } from "../socket";
 export interface TrackBeatMap {
   videoId: string;
   durationSec: number;
-  hopSec: number; // 0.04s (25 Hz)
+  hopSec: number; // 0.02s (50 Hz / 20ms precision)
   frameCount: number;
   subBass: Float32Array;
   bass: Float32Array;
@@ -12,6 +12,10 @@ export interface TrackBeatMap {
   energy: Float32Array;
   beatFlux: Float32Array;
   snareFlux: Float32Array;
+  /** Peak-picked exact kick/beat onset strength (0 or 0.4..1.0) on the exact 20ms peak frame */
+  beatHit: Float32Array;
+  /** Peak-picked exact drop impact strength (0 or 0.7..1.0) on major drops */
+  dropHit: Float32Array;
   /** 0 = ambient, 1 = groove, 2 = buildup, 3 = drop */
   phase: Uint8Array;
   /** Flattened frameCount * 26 Uint8 values (0..255) */
@@ -21,8 +25,8 @@ export interface TrackBeatMap {
 const BAR_COUNT = 26;
 const FFT_N = 512;
 const HALF_N = FFT_N >> 1; // 256 bins
-const HOP_SEC = 0.04; // 25 frames per second (40ms resolution)
-const MAX_CACHE_ENTRIES = 10;
+const HOP_SEC = 0.02; // 50 frames per second (20ms precision!)
+const MAX_CACHE_ENTRIES = 8;
 
 const beatMapCache = new Map<string, TrackBeatMap>();
 const inflightRequests = new Map<string, Promise<TrackBeatMap | null>>();
@@ -130,6 +134,8 @@ function analyzeAudioBuffer(videoId: string, audioBuf: AudioBuffer): TrackBeatMa
   const energy = new Float32Array(frameCount);
   const beatFlux = new Float32Array(frameCount);
   const snareFlux = new Float32Array(frameCount);
+  const beatHit = new Float32Array(frameCount);
+  const dropHit = new Float32Array(frameCount);
   const phase = new Uint8Array(frameCount);
   const bars = new Uint8Array(frameCount * BAR_COUNT);
 
@@ -226,9 +232,9 @@ function analyzeAudioBuffer(videoId: string, audioBuf: AudioBuffer): TrackBeatMa
   }
 
   // Classify musical phases using a 1.6s centered rolling window + 1.5s lookahead!
-  // This lets us know with 100% accuracy where intros, buildups, and drops actually happen.
-  const win = 20; // ±0.8s
-  const lookAhead = 36; // +1.44s
+  // At 50 Hz (20ms/frame): win = 40 (±0.8s), lookAhead = 75 (+1.5s)
+  const win = 40;
+  const lookAhead = 75;
   const smoothEnergy = new Float32Array(frameCount);
   const smoothBass = new Float32Array(frameCount);
 
@@ -251,14 +257,64 @@ function analyzeAudioBuffer(videoId: string, audioBuf: AudioBuffer): TrackBeatMa
     const b = smoothBass[f];
     const futureE = smoothEnergy[Math.min(frameCount - 1, f + lookAhead)];
 
-    if (e < 0.32 && b < 0.34) {
+    if (e < 0.3 && b < 0.32) {
       phase[f] = 0; // ambient (calm intro / breakdown / outro)
-    } else if (b > 0.64 && e > 0.58) {
+    } else if (b > 0.62 && e > 0.56) {
       phase[f] = 3; // drop (chorus / heavy bass explosion!)
-    } else if (futureE - e > 0.16 && e >= 0.3) {
+    } else if (futureE - e > 0.15 && e >= 0.28) {
       phase[f] = 2; // buildup (tension rising into a drop!)
     } else {
       phase[f] = 1; // groove (steady verse / rhythm)
+    }
+  }
+
+  // Offline Local-Maximum Peak Picking for razor-sharp Beat & Drop alignment!
+  // Pinpoints the EXACT 20ms frame of every kick drum hit with zero jitter or double-firing.
+  const localWin = 25; // ±0.5s adaptive baseline
+  const minBeatGapFrames = 8; // 160ms minimum gap (~375 BPM ceiling)
+  const minDropGapFrames = 55; // 1.1s minimum gap between major drops
+  let lastBeatF = -minBeatGapFrames;
+  let lastDropF = -minDropGapFrames;
+
+  for (let f = 2; f < frameCount - 2; f++) {
+    const fl = beatFlux[f];
+    if (fl < 0.22 || bass[f] < 0.24) continue;
+
+    // Must be a strict local maximum within ±2 frames (±40ms)
+    if (
+      fl < beatFlux[f - 1] ||
+      fl < beatFlux[f - 2] ||
+      fl <= beatFlux[f + 1] ||
+      fl < beatFlux[f + 2]
+    ) {
+      continue;
+    }
+
+    if (f - lastBeatF < minBeatGapFrames) continue;
+
+    // Adaptive local flux baseline
+    const a = Math.max(0, f - localWin);
+    const b = Math.min(frameCount - 1, f + localWin);
+    let flSum = 0;
+    for (let k = a; k <= b; k++) flSum += beatFlux[k];
+    const localAvg = flSum / (b - a + 1);
+
+    if (fl > Math.max(0.24, localAvg * 1.48)) {
+      lastBeatF = f;
+      const strength = Math.min(1, 0.45 + bass[f] * 0.4 + fl * 0.3);
+      beatHit[f] = strength;
+
+      // Major Drop check: heavy bass slam or transition into drop phase
+      const enteredDrop = phase[f] === 3 && (f < 25 || phase[f - 25] !== 3);
+      const bigSlam =
+        (phase[f] === 3 || bass[f] > 0.74) &&
+        fl > Math.max(0.5, localAvg * 1.85) &&
+        bass[f] > smoothBass[f] + 0.08;
+
+      if ((enteredDrop || bigSlam) && f - lastDropF >= minDropGapFrames) {
+        lastDropF = f;
+        dropHit[f] = Math.min(1, 0.75 + bass[f] * 0.25);
+      }
     }
   }
 
@@ -274,6 +330,8 @@ function analyzeAudioBuffer(videoId: string, audioBuf: AudioBuffer): TrackBeatMa
     energy,
     beatFlux,
     snareFlux,
+    beatHit,
+    dropHit,
     phase,
     bars,
   };

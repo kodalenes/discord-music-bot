@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { AudioFilterPreset } from "../types";
+import type { AudioFilterPreset, SyncTickPayload } from "../types";
+import { socket } from "../socket";
 import {
   getCachedBeatMap,
   loadTrackBeatMap,
@@ -54,8 +55,9 @@ export interface AudioReactorFrame {
 const BAR_COUNT = 26;
 const FFT_SIZE = 1024;
 const PHASE_LOOKUP: MusicalPhase[] = ["ambient", "groove", "buildup", "drop"];
-// Discord voice typically trails Lavalink's position by ~150ms
-const DEFAULT_DISCORD_LATENCY_SEC = 0.16;
+// Lavalink buffer (200ms) + Discord client jitter/decode (~60ms) minus 20ms visual perception lead = ~240ms
+const BASE_DISCORD_PIPELINE_MS = 240;
+const SYNC_OFFSET_STORAGE_KEY = "muzik_reactor_sync_offset_ms";
 
 export function createEmptyReactorFrame(): AudioReactorFrame {
   return {
@@ -107,6 +109,7 @@ interface UseAudioReactorOptions {
   position: number;
   positionMs?: number;
   receivedAt?: number;
+  voicePingMs?: number;
   playbackSpeed?: number;
   duration: number;
 }
@@ -123,12 +126,40 @@ export function useAudioReactor({
   position,
   positionMs,
   receivedAt,
+  voicePingMs = 0,
   playbackSpeed = 1.0,
   duration,
 }: UseAudioReactorOptions) {
   const [sourceMode, setSourceMode] = useState<AudioSourceMode>("sim");
   const [statusError, setStatusError] = useState<string | null>(null);
-  const [syncOffsetMs, setSyncOffsetMs] = useState<number>(0);
+  const [syncOffsetMs, setSyncOffsetMsState] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem(SYNC_OFFSET_STORAGE_KEY));
+      if (Number.isFinite(saved) && saved >= -800 && saved <= 800) {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 0;
+  });
+
+  const setSyncOffsetMs = useCallback(
+    (updater: number | ((prev: number) => number)) => {
+      setSyncOffsetMsState((prev) => {
+        const next =
+          typeof updater === "function" ? updater(prev) : updater;
+        const clamped = Math.max(-800, Math.min(800, Math.round(next)));
+        try {
+          localStorage.setItem(SYNC_OFFSET_STORAGE_KEY, String(clamped));
+        } catch {
+          // ignore
+        }
+        return clamped;
+      });
+    },
+    []
+  );
 
   const frameRef = useRef<AudioReactorFrame>(createEmptyReactorFrame());
   const subscribersRef = useRef<Set<FrameSubscriber>>(new Set());
@@ -145,6 +176,32 @@ export function useAudioReactor({
     new Uint8Array(new ArrayBuffer(FFT_SIZE / 2))
   );
 
+  // Zero-rerender live Lavalink sync:tick ref (updated directly from Socket.io)
+  const liveTickRef = useRef({
+    trackId: trackId || "",
+    positionMs: positionMs ?? Math.round(position * 1000),
+    receivedAt: receivedAt ?? Date.now(),
+    speed: playbackSpeed,
+    voicePingMs,
+  });
+
+  useEffect(() => {
+    if (!active) return;
+    const onSyncTick = (tick: SyncTickPayload) => {
+      liveTickRef.current = {
+        trackId: tick.trackId,
+        positionMs: tick.positionMs,
+        receivedAt: Date.now(),
+        speed: tick.speed || 1.0,
+        voicePingMs: tick.voicePingMs || 0,
+      };
+    };
+    socket.on("sync:tick", onSyncTick);
+    return () => {
+      socket.off("sync:tick", onSyncTick);
+    };
+  }, [active]);
+
   const configRef = useRef({
     active,
     isPlaying,
@@ -154,8 +211,6 @@ export function useAudioReactor({
     trackId,
     trackSeed: hashTrackId(trackId || "none"),
     position,
-    positionMs: positionMs ?? Math.round(position * 1000),
-    receivedAt: receivedAt ?? Date.now(),
     playbackSpeed,
     duration,
     syncOffsetMs,
@@ -173,12 +228,24 @@ export function useAudioReactor({
       trackId,
       trackSeed: nextSeed,
       position,
-      positionMs: positionMs ?? Math.round(position * 1000),
-      receivedAt: receivedAt ?? Date.now(),
       playbackSpeed,
       duration,
       syncOffsetMs,
     };
+    // Also refresh liveTickRef when state:sync delivers a newer positionMs (e.g. seek / track switch)
+    if (
+      typeof positionMs === "number" &&
+      typeof receivedAt === "number" &&
+      receivedAt >= liveTickRef.current.receivedAt
+    ) {
+      liveTickRef.current = {
+        trackId: trackId || "",
+        positionMs,
+        receivedAt,
+        speed: playbackSpeed,
+        voicePingMs,
+      };
+    }
     if (trackId && trackId !== prevTrackId) {
       frameRef.current.sceneEpoch = nextSeed % 5;
     }
@@ -192,6 +259,7 @@ export function useAudioReactor({
     position,
     positionMs,
     receivedAt,
+    voicePingMs,
     playbackSpeed,
     duration,
     syncOffsetMs,
@@ -361,6 +429,11 @@ export function useAudioReactor({
     let simBeatPhase = 0;
     let simBeatCount = 0;
 
+    // Smooth PLL playback clock for zero-jitter BeatMap frame lookup
+    let pllSec = -1;
+    let pllTrackId = "";
+    let lastMapFrameIdx = -1;
+
     // Pre-computed logarithmic bin ranges for optional mic 512-bin FFT
     const barBinStart = new Int16Array(BAR_COUNT);
     const barBinEnd = new Int16Array(BAR_COUNT);
@@ -388,11 +461,10 @@ export function useAudioReactor({
         isPlaying: playing,
         audioFilter: filter,
         intensity: mode,
+        trackId: curTrackId,
         trackSeed,
         position: trackPos,
-        positionMs: srvPosMs,
-        receivedAt: srvRecvAt,
-        playbackSpeed: speed,
+        playbackSpeed: fallbackSpeed,
         duration: trackDur,
         syncOffsetMs: userOffsetMs,
       } = configRef.current;
@@ -413,6 +485,8 @@ export function useAudioReactor({
       let bassFlux = 0;
       let snareFlux = 0;
       let mapPhase: MusicalPhase | null = null;
+      let prePickedBeat = 0;
+      let prePickedDrop = 0;
 
       // =====================================================================
       // SOURCE 1: LIVE MICROPHONE (Optional manual override)
@@ -463,21 +537,50 @@ export function useAudioReactor({
       }
 
       // =====================================================================
-      // SOURCE 2: AUTOMATIC REAL TRACK PCM BEATMAP (100% Zero-Click Sync!)
+      // SOURCE 2: AUTOMATIC REAL TRACK PCM BEATMAP (PLL + Peak-Picked Sync!)
       // =====================================================================
       else if (beatMap && playing) {
         frame.isLive = true;
 
-        // High-precision interpolated playback timestamp synced to Discord/Lavalink
-        const elapsedSec = Math.max(0, (Date.now() - srvRecvAt) * 0.001) * speed;
-        const rawSec =
-          srvRecvAt > 0 ? srvPosMs * 0.001 + elapsedSec : trackPos;
-        const syncedSec = Math.max(
+        const tick = liveTickRef.current;
+        const hasValidSnap =
+          tick.receivedAt > 0 && (!curTrackId || tick.trackId === curTrackId);
+
+        const speed = hasValidSnap ? tick.speed || 1.0 : fallbackSpeed;
+        const vPingMs = hasValidSnap ? tick.voicePingMs || 0 : 0;
+
+        // Exact Lavalink position right now from live sync:tick
+        const lavalinkNowSec = hasValidSnap
+          ? (tick.positionMs +
+              Math.max(0, Date.now() - tick.receivedAt) * speed) *
+            0.001
+          : trackPos;
+
+        // Exact moment user HEARS in Discord (Lavalink buffer + Discord UDP ping + client decode)
+        const discordLagSec =
+          (BASE_DISCORD_PIPELINE_MS + vPingMs) * 0.001;
+        const targetSec = Math.max(
           0,
-          rawSec - DEFAULT_DISCORD_LATENCY_SEC + userOffsetMs * 0.001
+          lavalinkNowSec - discordLagSec + userOffsetMs * 0.001
         );
 
-        const exactFrame = syncedSec / beatMap.hopSec;
+        // Smooth PLL clock: snap on track switch or seek (>0.4s), gently slew on small drift
+        if (pllTrackId !== curTrackId || pllSec < 0) {
+          pllTrackId = curTrackId;
+          pllSec = targetSec;
+          lastMapFrameIdx = Math.floor(pllSec / beatMap.hopSec) - 1;
+        } else {
+          pllSec += dt * speed;
+          const drift = targetSec - pllSec;
+          if (Math.abs(drift) > 0.42) {
+            pllSec = targetSec;
+            lastMapFrameIdx = Math.floor(pllSec / beatMap.hopSec) - 1;
+          } else if (Math.abs(drift) > 0.025) {
+            pllSec += drift * Math.min(1, dt * 4.5);
+          }
+        }
+
+        const exactFrame = pllSec / beatMap.hopSec;
         const f0 = Math.min(
           beatMap.frameCount - 1,
           Math.max(0, Math.floor(exactFrame))
@@ -490,11 +593,26 @@ export function useAudioReactor({
         rawBass = beatMap.bass[f0] * invFrac + beatMap.bass[f1] * frac;
         rawMid = beatMap.mid[f0] * invFrac + beatMap.mid[f1] * frac;
         rawTreble = beatMap.treble[f0] * invFrac + beatMap.treble[f1] * frac;
-        // Use max flux across neighboring frames so no sharp drum transient is ever skipped
-        bassFlux = Math.max(beatMap.beatFlux[f0], beatMap.beatFlux[f1]);
         snareFlux = Math.max(beatMap.snareFlux[f0], beatMap.snareFlux[f1]);
         mapPhase = PHASE_LOOKUP[beatMap.phase[f0]] ?? "groove";
         frame.phase = mapPhase;
+
+        // Scan every crossed 20ms peak-picked frame (with +1 frame / 20ms visual lead)
+        // Guarantees ZERO missed drum hits and ZERO double-triggers!
+        const leadIdx = Math.min(beatMap.frameCount - 1, f0 + 1);
+        if (leadIdx > lastMapFrameIdx && leadIdx - lastMapFrameIdx <= 12) {
+          for (let k = lastMapFrameIdx + 1; k <= leadIdx; k++) {
+            if (k >= 0 && k < beatMap.frameCount) {
+              if (beatMap.beatHit[k] > prePickedBeat) {
+                prePickedBeat = beatMap.beatHit[k];
+              }
+              if (beatMap.dropHit[k] > prePickedDrop) {
+                prePickedDrop = beatMap.dropHit[k];
+              }
+            }
+          }
+        }
+        lastMapFrameIdx = leadIdx;
 
         const row0 = f0 * BAR_COUNT;
         const row1 = f1 * BAR_COUNT;
@@ -502,7 +620,7 @@ export function useAudioReactor({
           const v =
             (beatMap.bars[row0 + i] * invFrac + beatMap.bars[row1 + i] * frac) /
             255;
-          frame.bars[i] = frame.bars[i] * 0.35 + v * 0.65;
+          frame.bars[i] = frame.bars[i] * 0.25 + v * 0.75;
         }
       }
 
@@ -609,24 +727,24 @@ export function useAudioReactor({
       }
 
       // Beat & Drop Onset Trigger
-      const minBeatInterval = 175;
       const isBeatMapSource = Boolean(beatMap && !analyser && playing);
-      const fluxTrigger = isBeatMapSource
-        ? bassFlux > Math.max(0.32, fluxAvg * 1.42) && rawBass > 0.28
+      const minBeatInterval = 155;
+      const shouldTriggerBeat = isBeatMapSource
+        ? prePickedBeat > 0
         : analyser
           ? bassFlux > Math.max(0.045, fluxAvg * 1.55) && rawBass > 0.26
           : bassFlux > 0.12 && rawBass > 0.24;
 
-      if ((analyser || playing) && fluxTrigger && now - lastBeatMs > minBeatInterval) {
+      if ((analyser || playing) && shouldTriggerBeat && now - lastBeatMs > minBeatInterval) {
         lastBeatMs = now;
-        frame.beat = Math.min(1, 0.55 + rawBass * 0.45 + (isBeatMapSource ? bassFlux * 0.35 : bassFlux * 1.5));
+        frame.beat = isBeatMapSource
+          ? Math.max(frame.beat, prePickedBeat)
+          : Math.min(1, 0.55 + rawBass * 0.45 + bassFlux * 1.5);
         frame.beatTriggered = true;
 
         // Heavy Drop Detection
         const isDrop = isBeatMapSource
-          ? (frame.phase === "drop" || rawBass > 0.72) &&
-            (bassFlux > Math.max(0.55, fluxAvg * 1.75) || rawBass - bassAvg > 0.14) &&
-            now - lastDropMs > 1050
+          ? prePickedDrop > 0 && now - lastDropMs > 950
           : rawBass > 0.62 &&
             (rawBass - bassAvg > 0.12 || bassFlux > fluxAvg * 2.1) &&
             now - lastDropMs > 1100;

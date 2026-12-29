@@ -150,6 +150,7 @@ export function FullPlayer({
     position,
     positionMs,
     receivedAt,
+    voicePingMs,
     audioSettings,
     volume,
     loopMode,
@@ -201,6 +202,7 @@ export function FullPlayer({
     position,
     positionMs,
     receivedAt,
+    voicePingMs,
     playbackSpeed: audioSettings?.speed ?? 1.0,
     duration: currentTrack?.duration ?? 0,
   });
@@ -684,9 +686,9 @@ export function FullPlayer({
 
                 {/* Fine Sync Offset for Discord Audio Latency */}
                 {audioSourceMode !== "mic" && (
-                  <div className="px-1.5 pt-1 space-y-1">
+                  <div className="px-1.5 pt-1 space-y-1.5">
                     <div className="flex items-center justify-between text-[11px] text-neutral-300">
-                      <span>Discord Gecikme Ayarı</span>
+                      <span>Discord Senkron Ayarı</span>
                       <span className="font-mono text-emerald-300">
                         {syncOffsetMs > 0 ? `+${syncOffsetMs}` : syncOffsetMs} ms
                       </span>
@@ -694,11 +696,11 @@ export function FullPlayer({
                     <div className="flex items-center gap-1">
                       <button
                         onClick={() =>
-                          setSyncOffsetMs((v) => Math.max(-600, v - 50))
+                          setSyncOffsetMs((v) => Math.max(-800, v - 25))
                         }
                         className="flex-1 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold cursor-pointer"
                       >
-                        -50ms
+                        -25ms
                       </button>
                       <button
                         onClick={() => setSyncOffsetMs(0)}
@@ -708,13 +710,19 @@ export function FullPlayer({
                       </button>
                       <button
                         onClick={() =>
-                          setSyncOffsetMs((v) => Math.min(600, v + 50))
+                          setSyncOffsetMs((v) => Math.min(800, v + 25))
                         }
                         className="flex-1 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold cursor-pointer"
                       >
-                        +50ms
+                        +25ms
                       </button>
                     </div>
+                    {typeof voicePingMs === "number" && voicePingMs > 0 && (
+                      <div className="flex items-center justify-between text-[10px] text-neutral-400 font-mono pt-0.5">
+                        <span>Discord Ses Ping</span>
+                        <span>{voicePingMs} ms</span>
+                      </div>
+                    )}
                   </div>
                 )}
 
