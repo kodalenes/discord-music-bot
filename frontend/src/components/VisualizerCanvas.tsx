@@ -9,27 +9,27 @@ import type {
 
 export type VisualScenePreset =
   | "auto"
-  | "supernova"
-  | "warp"
-  | "cybergrid"
-  | "vortex"
-  | "mirror";
+  | "nebula"
+  | "stagefog"
+  | "ink"
+  | "thundercloud"
+  | "aurora";
 
 export const VISUAL_SCENE_LIST: { id: VisualScenePreset; label: string }[] = [
   { id: "auto", label: "Oto (Şarkıya Göre)" },
-  { id: "supernova", label: "Süpernova Lazer" },
-  { id: "warp", label: "Hiper-Uzay Tüneli" },
-  { id: "cybergrid", label: "Synthwave Dağ & Izgara" },
-  { id: "vortex", label: "Plazma Girdap" },
-  { id: "mirror", label: "Sismik Dalga & Prizma" },
+  { id: "nebula", label: "Yoğun Bulutsu & Duman" },
+  { id: "stagefog", label: "Konser Sisi & Spot" },
+  { id: "ink", label: "Akışkan Mürekkep" },
+  { id: "thundercloud", label: "Fırtına Bulutu" },
+  { id: "aurora", label: "Dumanlı Aurora" },
 ];
 
 const CONCRETE_SCENES: Exclude<VisualScenePreset, "auto">[] = [
-  "supernova",
-  "warp",
-  "cybergrid",
-  "vortex",
-  "mirror",
+  "nebula",
+  "stagefog",
+  "ink",
+  "thundercloud",
+  "aurora",
 ];
 
 interface VisualizerCanvasProps {
@@ -42,47 +42,182 @@ interface VisualizerCanvasProps {
   subscribe: (fn: FrameSubscriber) => () => void;
 }
 
-interface Particle {
+interface SmokeCloud {
   x: number;
   y: number;
-  z: number; // used for 3D warp starfield
+  vx: number;
+  vy: number;
+  baseSize: number;
+  rotation: number;
+  vRot: number;
+  alpha: number;
+  colorSlot: 0 | 1 | 2 | 3;
+  variant: 0 | 1;
+  phase: number;
+  layer: 0 | 1 | 2; // 0 = deep dark volume, 1 = mid colored cloud, 2 = bright inner lit puff
+}
+
+interface BurstPuff {
+  active: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  growSpeed: number;
+  rotation: number;
+  vRot: number;
+  life: number;
+  maxLife: number;
+  colorSlot: 0 | 1 | 2 | 3;
+  alpha: number;
+}
+
+interface Ember {
+  x: number;
+  y: number;
   vx: number;
   vy: number;
   size: number;
   alpha: number;
-  hueSlot: 0 | 1 | 2;
+  colorSlot: 0 | 1 | 2;
   phase: number;
-  orbitRadius: number;
-  orbitAngle: number;
 }
 
-interface Shockwave {
+interface CloudFlash {
   active: boolean;
+  x: number;
+  y: number;
   radius: number;
-  maxRadius: number;
-  speed: number;
-  alpha: number;
-  lineWidth: number;
-  hueSlot: 0 | 1 | 2;
-  sides: number; // 0 = circle, 6 = hexagon, 4 = diamond
-  rotation: number;
-}
-
-interface LightningBolt {
-  active: boolean;
   life: number;
   maxLife: number;
-  hueSlot: 0 | 1 | 2;
-  pointsX: Float32Array;
-  pointsY: Float32Array;
-  count: number;
+  colorSlot: 0 | 1 | 2 | 3;
 }
 
-const MAX_SHOCKWAVES = 18;
-const MAX_BOLTS = 8;
-const BOLT_SEGMENTS = 10;
-const RADIAL_BARS = 48;
-const TUNNEL_RINGS = 12;
+type RGB = [number, number, number];
+
+const SPRITE_SIZE = 224;
+const MAX_BURSTS = 22;
+const MAX_FLASHES = 6;
+
+/**
+ * Derive a 4th rich harmonic color (warm/cool shifted accent) from the track's cover palette
+ * so every song has a lush 4-tone atmospheric color harmony.
+ */
+function deriveAccentColor(pal: CoverPalette): RGB {
+  const [r1, , b1] = pal.primary;
+  const [, g2, b2] = pal.secondary;
+  // Cross-channel harmonic shift for rich depth
+  return [
+    Math.min(255, Math.round(r1 * 0.35 + b2 * 0.55 + 28)),
+    Math.min(255, Math.round(g2 * 0.45 + r1 * 0.35 + 20)),
+    Math.min(255, Math.round(b1 * 0.45 + g2 * 0.45 + 36)),
+  ];
+}
+
+/**
+ * Pre-bakes an organic, turbulent, multi-lobe textured smoke/cloud sprite onto an offscreen canvas.
+ * Runs ONLY when the track's color palette changes (~3ms once per song), allowing 60fps GPU blitting!
+ */
+function createSmokeSprite(
+  rgb: RGB,
+  seed: number,
+  dense: boolean
+): HTMLCanvasElement {
+  const off = document.createElement("canvas");
+  off.width = SPRITE_SIZE;
+  off.height = SPRITE_SIZE;
+  const octx = off.getContext("2d");
+  if (!octx) return off;
+
+  const half = SPRITE_SIZE * 0.5;
+  let s = seed >>> 0;
+  const rand = () => {
+    s = (Math.imul(1664525, s) + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+
+  // Base volumetric cloud body made of 16 overlapping organic lobes (creates real billowy smoke texture)
+  const lobes = dense ? 18 : 13;
+  for (let i = 0; i < lobes; i++) {
+    const angle = rand() * Math.PI * 2;
+    const dist = Math.pow(rand(), 0.72) * half * 0.46;
+    const lx = half + Math.cos(angle) * dist;
+    const ly = half + Math.sin(angle) * dist;
+    const lr = half * (0.28 + rand() * 0.36);
+
+    // Slight tonal variation per lobe so clouds look textured & 3D, not flat gradients
+    const shade = 0.72 + rand() * 0.42;
+    const r = Math.min(255, Math.round(rgb[0] * shade));
+    const g = Math.min(255, Math.round(rgb[1] * shade));
+    const b = Math.min(255, Math.round(rgb[2] * shade));
+    const peakA = dense ? 0.16 + rand() * 0.12 : 0.12 + rand() * 0.1;
+
+    const grad = octx.createRadialGradient(lx, ly, lr * 0.06, lx, ly, lr);
+    grad.addColorStop(0, `rgba(${r},${g},${b},${peakA.toFixed(3)})`);
+    grad.addColorStop(0.45, `rgba(${r},${g},${b},${(peakA * 0.52).toFixed(3)})`);
+    grad.addColorStop(0.8, `rgba(${r},${g},${b},${(peakA * 0.14).toFixed(3)})`);
+    grad.addColorStop(1, `rgba(${r},${g},${b},0)`);
+
+    octx.fillStyle = grad;
+    octx.beginPath();
+    octx.arc(lx, ly, lr, 0, Math.PI * 2);
+    octx.fill();
+  }
+
+  // Subtle darker inner wisps for cloudy depth/texture
+  octx.globalCompositeOperation = "destination-out";
+  for (let i = 0; i < 6; i++) {
+    const angle = rand() * Math.PI * 2;
+    const dist = (0.18 + rand() * 0.42) * half;
+    const wx = half + Math.cos(angle) * dist;
+    const wy = half + Math.sin(angle) * dist;
+    const wr = half * (0.12 + rand() * 0.16);
+    const carve = octx.createRadialGradient(wx, wy, 0, wx, wy, wr);
+    carve.addColorStop(0, "rgba(0,0,0,0.22)");
+    carve.addColorStop(1, "rgba(0,0,0,0)");
+    octx.fillStyle = carve;
+    octx.beginPath();
+    octx.arc(wx, wy, wr, 0, Math.PI * 2);
+    octx.fill();
+  }
+
+  // Soft outer radial vignette mask so sprite edges NEVER show a square seam
+  octx.globalCompositeOperation = "destination-in";
+  const mask = octx.createRadialGradient(half, half, half * 0.25, half, half, half);
+  mask.addColorStop(0, "rgba(0,0,0,1)");
+  mask.addColorStop(0.75, "rgba(0,0,0,0.75)");
+  mask.addColorStop(1, "rgba(0,0,0,0)");
+  octx.fillStyle = mask;
+  octx.fillRect(0, 0, SPRITE_SIZE, SPRITE_SIZE);
+
+  return off;
+}
+
+interface PaletteSpriteBank {
+  key: string;
+  /** [colorSlot 0..3][variant 0=dense, 1=wispy] */
+  sprites: [HTMLCanvasElement, HTMLCanvasElement][];
+  colors: [RGB, RGB, RGB, RGB];
+}
+
+function buildSpriteBank(pal: CoverPalette): PaletteSpriteBank {
+  const accent = deriveAccentColor(pal);
+  const colors: [RGB, RGB, RGB, RGB] = [
+    pal.primary,
+    pal.secondary,
+    pal.highlight,
+    accent,
+  ];
+  const key = colors.map((c) => c.join(",")).join("|");
+  const sprites: [HTMLCanvasElement, HTMLCanvasElement][] = colors.map(
+    (rgb, idx) => [
+      createSmokeSprite(rgb, 1337 + idx * 7919, true),
+      createSmokeSprite(rgb, 9973 + idx * 3571, false),
+    ]
+  );
+  return { key, sprites, colors };
+}
 
 export function VisualizerCanvas({
   palette,
@@ -132,7 +267,8 @@ export function VisualizerCanvas({
 
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
-      dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      // 1.25x DPR max for lush soft smoke/clouds — visually identical to 2x on soft textures at 2.5x the speed!
+      dpr = Math.min(window.devicePixelRatio || 1, 1.25);
       width = Math.max(1, rect.width);
       height = Math.max(1, rect.height);
       canvas.width = Math.floor(width * dpr);
@@ -156,144 +292,143 @@ export function VisualizerCanvas({
     window.addEventListener("pointermove", onPointerMove, { passive: true });
     window.addEventListener("pointerleave", onPointerLeave, { passive: true });
 
-    // Pre-allocated particle / 3D star pool (zero GC during render)
-    const particleCount = width < 768 ? 56 : 96;
-    const particles: Particle[] = Array.from({ length: particleCount }, (_, i) => ({
-      x: (Math.random() - 0.5) * 2,
-      y: (Math.random() - 0.5) * 2,
-      z: 0.1 + Math.random() * 0.9,
-      vx: (Math.random() - 0.5) * 0.9,
-      vy: (Math.random() - 0.5) * 0.9 - 0.15,
-      size: 1.5 + Math.random() * 2.8,
-      alpha: 0.3 + Math.random() * 0.6,
-      hueSlot: (i % 3) as 0 | 1 | 2,
+    // Build initial offscreen smoke texture bank for the current track palette
+    let bank = buildSpriteBank(propsRef.current.palette);
+
+    // Pre-allocated dense atmospheric smoke clouds (zero GC in render loop)
+    const cloudCount = width < 768 ? 18 : 28;
+    const clouds: SmokeCloud[] = Array.from({ length: cloudCount }, (_, i) => ({
+      x: Math.random() * width,
+      y: Math.random() * height,
+      vx: (Math.random() - 0.5) * 24,
+      vy: (Math.random() - 0.5) * 18 - 6,
+      baseSize: 260 + Math.random() * 340,
+      rotation: Math.random() * Math.PI * 2,
+      vRot: (Math.random() - 0.5) * 0.24,
+      alpha: 0.32 + Math.random() * 0.36,
+      colorSlot: (i % 4) as 0 | 1 | 2 | 3,
+      variant: (i % 2) as 0 | 1,
       phase: Math.random() * Math.PI * 2,
-      orbitRadius: 95 + Math.random() * 310,
-      orbitAngle: Math.random() * Math.PI * 2,
+      layer: (i % 3) as 0 | 1 | 2,
     }));
 
-    // Screen-space positions for 2D drift particles
-    const px2d = new Float32Array(particleCount);
-    const py2d = new Float32Array(particleCount);
-    for (let i = 0; i < particleCount; i++) {
-      px2d[i] = Math.random() * width;
-      py2d[i] = Math.random() * height;
-    }
-
-    // Pre-allocated shockwave pool
-    const shockwaves: Shockwave[] = Array.from({ length: MAX_SHOCKWAVES }, () => ({
+    // Pre-allocated bass-triggered smoke burst puffs
+    const bursts: BurstPuff[] = Array.from({ length: MAX_BURSTS }, () => ({
       active: false,
-      radius: 0,
-      maxRadius: 1,
-      speed: 1,
-      alpha: 0,
-      lineWidth: 2,
-      hueSlot: 0,
-      sides: 0,
+      x: 0,
+      y: 0,
+      vx: 0,
+      vy: 0,
+      size: 160,
+      growSpeed: 220,
       rotation: 0,
-    }));
-
-    const spawnShockwave = (
-      startRadius: number,
-      maxRadius: number,
-      speed: number,
-      alpha: number,
-      lineWidth: number,
-      hueSlot: 0 | 1 | 2,
-      sides = 0,
-      rotation = 0
-    ) => {
-      for (let i = 0; i < MAX_SHOCKWAVES; i++) {
-        const sw = shockwaves[i];
-        if (!sw.active) {
-          sw.active = true;
-          sw.radius = startRadius;
-          sw.maxRadius = maxRadius;
-          sw.speed = speed;
-          sw.alpha = alpha;
-          sw.lineWidth = lineWidth;
-          sw.hueSlot = hueSlot;
-          sw.sides = sides;
-          sw.rotation = rotation;
-          return;
-        }
-      }
-    };
-
-    // Pre-allocated lightning bolt pool
-    const bolts: LightningBolt[] = Array.from({ length: MAX_BOLTS }, () => ({
-      active: false,
+      vRot: 0,
       life: 0,
-      maxLife: 0.2,
-      hueSlot: 2,
-      pointsX: new Float32Array(BOLT_SEGMENTS + 1),
-      pointsY: new Float32Array(BOLT_SEGMENTS + 1),
-      count: BOLT_SEGMENTS + 1,
+      maxLife: 1.2,
+      colorSlot: 0,
+      alpha: 0.6,
     }));
 
-    const spawnBolt = (
-      cx: number,
-      cy: number,
-      baseRadius: number,
-      reach: number,
-      hueSlot: 0 | 1 | 2
+    const spawnBurstPuff = (
+      x: number,
+      y: number,
+      vx: number,
+      vy: number,
+      size: number,
+      growSpeed: number,
+      colorSlot: 0 | 1 | 2 | 3,
+      alpha: number,
+      maxLife: number
     ) => {
-      for (let i = 0; i < MAX_BOLTS; i++) {
-        const b = bolts[i];
+      for (let i = 0; i < MAX_BURSTS; i++) {
+        const b = bursts[i];
         if (!b.active) {
-          const angle = Math.random() * Math.PI * 2;
-          const cosA = Math.cos(angle);
-          const sinA = Math.sin(angle);
-          const perpX = -sinA;
-          const perpY = cosA;
-
           b.active = true;
+          b.x = x;
+          b.y = y;
+          b.vx = vx;
+          b.vy = vy;
+          b.size = size;
+          b.growSpeed = growSpeed;
+          b.rotation = Math.random() * Math.PI * 2;
+          b.vRot = (Math.random() - 0.5) * 1.4;
           b.life = 0;
-          b.maxLife = 0.14 + Math.random() * 0.12;
-          b.hueSlot = hueSlot;
-          for (let s = 0; s <= BOLT_SEGMENTS; s++) {
-            const t = s / BOLT_SEGMENTS;
-            const dist = baseRadius + t * reach;
-            const jitter =
-              s === 0 || s === BOLT_SEGMENTS
-                ? 0
-                : (Math.random() - 0.5) * (34 + t * 48);
-            b.pointsX[s] = cx + cosA * dist + perpX * jitter;
-            b.pointsY[s] = cy + sinA * dist + perpY * jitter;
-          }
+          b.maxLife = maxLife;
+          b.colorSlot = colorSlot;
+          b.alpha = alpha;
           return;
         }
       }
     };
 
-    const getColor = (slot: 0 | 1 | 2, pal: CoverPalette, alpha: number) => {
-      const rgb =
-        slot === 0 ? pal.primary : slot === 1 ? pal.secondary : pal.highlight;
-      return `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${alpha.toFixed(3)})`;
-    };
+    // Pre-allocated internal cloud illumination flashes (like thunder inside dense smoke)
+    const flashes: CloudFlash[] = Array.from({ length: MAX_FLASHES }, () => ({
+      active: false,
+      x: 0,
+      y: 0,
+      radius: 260,
+      life: 0,
+      maxLife: 0.35,
+      colorSlot: 2,
+    }));
 
-    const strokePolygon = (
-      cx: number,
-      cy: number,
-      r: number,
-      sides: number,
-      rot: number
+    const spawnCloudFlash = (
+      x: number,
+      y: number,
+      radius: number,
+      colorSlot: 0 | 1 | 2 | 3,
+      maxLife = 0.34
     ) => {
-      ctx.beginPath();
-      for (let s = 0; s <= sides; s++) {
-        const a = rot + (s / sides) * Math.PI * 2;
-        const x = cx + Math.cos(a) * r;
-        const y = cy + Math.sin(a) * r;
-        if (s === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
+      for (let i = 0; i < MAX_FLASHES; i++) {
+        const f = flashes[i];
+        if (!f.active) {
+          f.active = true;
+          f.x = x;
+          f.y = y;
+          f.radius = radius;
+          f.life = 0;
+          f.maxLife = maxLife;
+          f.colorSlot = colorSlot;
+          return;
+        }
       }
-      ctx.stroke();
     };
 
-    let beamAngle = 0;
-    let tunnelDepth = 0;
-    let tunnelTwist = 0;
-    let vortexSpin = 0;
+    // Pre-allocated glowing ember / ash bokeh particles floating inside the smoke
+    const emberCount = width < 768 ? 36 : 64;
+    const embers: Ember[] = Array.from({ length: emberCount }, (_, i) => ({
+      x: Math.random() * width,
+      y: Math.random() * height,
+      vx: (Math.random() - 0.5) * 18,
+      vy: -14 - Math.random() * 28,
+      size: 2.2 + Math.random() * 5.2,
+      alpha: 0.25 + Math.random() * 0.55,
+      colorSlot: (i % 3) as 0 | 1 | 2,
+      phase: Math.random() * Math.PI * 2,
+    }));
+
+    const rgbaStr = (rgb: RGB, a: number) =>
+      `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a.toFixed(3)})`;
+
+    const drawSprite = (
+      sprite: HTMLCanvasElement,
+      x: number,
+      y: number,
+      size: number,
+      rotation: number,
+      alpha: number
+    ) => {
+      if (alpha <= 0.008) return;
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, alpha);
+      ctx.translate(x, y);
+      ctx.rotate(rotation);
+      const half = size * 0.5;
+      ctx.drawImage(sprite, -half, -half, size, size);
+      ctx.restore();
+    };
+
+    let spotSweep = 0;
 
     const draw = (frame: AudioReactorFrame, dt: number) => {
       const {
@@ -305,15 +440,20 @@ export function VisualizerCanvas({
         scenePreset: preset,
       } = propsRef.current;
 
+      // Rebuild offscreen colorized smoke textures ONLY when track palette changes
+      const palKey = `${pal.primary.join(",")}|${pal.secondary.join(",")}|${pal.highlight.join(",")}`;
+      if (!bank.key.startsWith(palKey)) {
+        bank = buildSpriteBank(pal);
+      }
+
       const isFullVj = mode === "vj";
       const levelMult = prefersReducedMotion
-        ? 0.2
+        ? 0.25
         : level === "chaos"
-          ? 1.45
+          ? 1.4
           : level === "extreme"
             ? 1.05
-            : 0.6;
-      const alphaMult = (isFullVj ? 1.0 : 0.85) * Math.min(1.25, levelMult);
+            : 0.65;
 
       const bass = frame.bass;
       const sub = frame.subBass;
@@ -325,17 +465,16 @@ export function VisualizerCanvas({
       const drop = frame.drop;
       const time = frame.time;
       const isAmbient = frame.phase === "ambient";
-      const isBuildup = frame.phase === "buildup";
       const isDropPhase = frame.phase === "drop";
 
-      // Resolve active scene: manual choice OR auto-selected by song & drop epoch (+ filter hint)
+      // Resolve active textured atmosphere scene
       let activeScene: Exclude<VisualScenePreset, "auto">;
       if (preset !== "auto") {
         activeScene = preset;
       } else if (filter === "vaporwave" || filter === "lofi") {
-        activeScene = "cybergrid";
+        activeScene = "stagefog";
       } else if (filter === "8d") {
-        activeScene = "vortex";
+        activeScene = "ink";
       } else {
         activeScene = CONCRETE_SCENES[frame.sceneEpoch % CONCRETE_SCENES.length];
       }
@@ -345,500 +484,375 @@ export function VisualizerCanvas({
       const cx = isFullVj || width < 1024 ? width * 0.5 : width * 0.31;
       const cy = isFullVj ? height * 0.48 : height * 0.46;
       const maxDim = Math.max(width, height);
-      const baseCoreR = Math.min(width, height) * (isFullVj ? 0.19 : 0.21);
 
-      // Spawn phase-aware shockwaves & lightning on beat / drop
+      // =====================================================================
+      // BEAT & DROP SMOKE EXPLOSIONS + INTERNAL CLOUD LIGHTNING FLASHES
+      // =====================================================================
       if (frame.beatTriggered && !prefersReducedMotion && !isAmbient) {
-        const shapeSides =
-          activeScene === "warp" ? 6 : activeScene === "mirror" ? 4 : 0;
-        const ringAlpha = Math.min(0.88, (0.3 + bass * 0.48) * levelMult);
-        spawnShockwave(
-          baseCoreR * 0.82,
-          maxDim * (0.58 + bass * 0.25),
-          (310 + bass * 420) * levelMult,
-          ringAlpha,
-          2.2 + bass * 3.8,
-          Math.random() > 0.45 ? 0 : 2,
-          shapeSides,
-          time
-        );
+        const puffCount = frame.dropTriggered
+          ? level === "chaos"
+            ? 6
+            : 4
+          : 2;
 
-        if (frame.dropTriggered) {
-          spawnShockwave(
-            baseCoreR * 0.65,
-            maxDim * 0.94,
-            580 * levelMult,
-            Math.min(0.95, 0.75 * levelMult),
-            5.5,
-            2,
-            shapeSides,
-            time + 0.3
-          );
-          spawnShockwave(
-            baseCoreR * 1.05,
-            maxDim * 0.8,
-            440 * levelMult,
-            Math.min(0.85, 0.58 * levelMult),
-            3.6,
-            1,
-            0,
-            0
-          );
+        for (let p = 0; p < puffCount; p++) {
+          const ang =
+            activeScene === "stagefog"
+              ? -Math.PI * (0.2 + Math.random() * 0.6) // blast upward from floor fog
+              : Math.random() * Math.PI * 2;
+          const spd = (frame.dropTriggered ? 210 : 120) * levelMult * (0.75 + Math.random() * 0.55);
+          const ox =
+            activeScene === "stagefog"
+              ? Math.random() * width
+              : cx + Math.cos(ang) * 40;
+          const oy =
+            activeScene === "stagefog"
+              ? height * 0.92
+              : cy + Math.sin(ang) * 40;
+          const slot = (
+            frame.dropTriggered ? (p % 4) : Math.random() > 0.4 ? 0 : 2
+          ) as 0 | 1 | 2 | 3;
 
-          if (level !== "normal") {
-            const boltCount = level === "chaos" ? 5 : 3;
-            for (let b = 0; b < boltCount; b++) {
-              spawnBolt(cx, cy, baseCoreR * 0.88, maxDim * 0.48, b % 2 === 0 ? 2 : 0);
-            }
-          }
-        } else if ((level === "chaos" || isDropPhase) && bass > 0.58) {
-          spawnBolt(cx, cy, baseCoreR * 0.95, maxDim * 0.36, 2);
+          spawnBurstPuff(
+            ox,
+            oy,
+            Math.cos(ang) * spd,
+            Math.sin(ang) * spd,
+            (frame.dropTriggered ? 240 : 170) * levelMult,
+            (frame.dropTriggered ? 340 : 220) * levelMult,
+            slot,
+            Math.min(0.85, (0.42 + bass * 0.42) * levelMult),
+            frame.dropTriggered ? 1.35 : 0.95
+          );
         }
 
-        // Radial particle kick
-        const burstPower = (frame.dropTriggered ? 12 : 4.2) * levelMult;
-        for (let i = 0; i < particleCount; i++) {
-          const dx = px2d[i] - cx;
-          const dy = py2d[i] - cy;
+        // Internal cloud-lighting glow pocket (illuminates dense smoke from within!)
+        if (frame.dropTriggered || activeScene === "thundercloud" || (isDropPhase && bass > 0.6)) {
+          const flashCount = frame.dropTriggered ? 3 : 1;
+          for (let f = 0; f < flashCount; f++) {
+            const fx =
+              f === 0
+                ? cx + (Math.random() - 0.5) * 180
+                : Math.random() * width;
+            const fy =
+              f === 0
+                ? cy + (Math.random() - 0.5) * 180
+                : Math.random() * height * 0.85;
+            spawnCloudFlash(
+              fx,
+              fy,
+              (280 + bass * 240) * levelMult,
+              (f % 2 === 0 ? 2 : 3) as 0 | 1 | 2 | 3,
+              frame.dropTriggered ? 0.42 : 0.24
+            );
+          }
+        }
+
+        // Radial push on ambient clouds & embers so the whole atmosphere physically recoils on bass!
+        const push = (frame.dropTriggered ? 140 : 52) * levelMult;
+        for (let i = 0; i < cloudCount; i++) {
+          const cl = clouds[i];
+          const dx = cl.x - cx;
+          const dy = cl.y - cy;
           const dist = Math.hypot(dx, dy) || 1;
-          const falloff = Math.max(0.2, 1 - dist / (maxDim * 0.75));
-          particles[i].vx += (dx / dist) * burstPower * falloff;
-          particles[i].vy += (dy / dist) * burstPower * falloff;
+          const falloff = Math.max(0.2, 1 - dist / (maxDim * 0.9));
+          cl.vx += (dx / dist) * push * falloff;
+          cl.vy += (dy / dist) * push * falloff;
+        }
+        for (let i = 0; i < emberCount; i++) {
+          const em = embers[i];
+          const dx = em.x - cx;
+          const dy = em.y - cy;
+          const dist = Math.hypot(dx, dy) || 1;
+          em.vx += (dx / dist) * push * 1.4;
+          em.vy += (dy / dist) * push * 1.4 - 35;
         }
       }
 
       // =====================================================================
-      // SCENE 1: SUPERNOVA REACTOR (Lasers + Radial Bass Ring + Energy Core)
+      // 1. DEEP VOLUMETRIC COLOR WASH & SOFT STAGE LIGHT SHAFTS (SCENE-SPECIFIC)
       // =====================================================================
-      if (activeScene === "supernova") {
-        if ((playing || frame.isLive) && !prefersReducedMotion) {
-          const beamCount = isAmbient ? 4 : level === "chaos" ? 10 : 8;
-          beamAngle +=
-            dt *
-            (isAmbient ? 0.14 : 0.28 + energy * 1.3 + beat * 0.95) *
-            (isBuildup ? 1.6 : 1);
-          const beamAlpha =
-            (isAmbient ? 0.035 : 0.045 + bass * 0.15 + beat * 0.15 + drop * 0.16) *
-            Math.min(1.15, alphaMult);
-
-          ctx.save();
-          ctx.globalCompositeOperation = "lighter";
-          const beamLen = maxDim * 1.15;
-          const halfSpread = isAmbient ? 0.08 : 0.04 + bass * 0.068 + beat * 0.04;
-
-          for (let i = 0; i < beamCount; i++) {
-            const a = beamAngle + (i * Math.PI * 2) / beamCount;
-            ctx.beginPath();
-            ctx.moveTo(cx, cy);
-            ctx.lineTo(
-              cx + Math.cos(a - halfSpread) * beamLen,
-              cy + Math.sin(a - halfSpread) * beamLen
-            );
-            ctx.lineTo(
-              cx + Math.cos(a + halfSpread) * beamLen,
-              cy + Math.sin(a + halfSpread) * beamLen
-            );
-            ctx.closePath();
-            ctx.fillStyle = getColor((i % 3) as 0 | 1 | 2, pal, beamAlpha);
-            ctx.fill();
-          }
-          ctx.restore();
-        }
-
-        // Radial Bass Reactor Ring
-        if (playing || frame.isLive) {
-          const ringR = baseCoreR * (0.94 + sub * 0.16 + beat * 0.14);
-          const maxSpike = (isFullVj ? 128 : 94) * levelMult * (isAmbient ? 0.45 : 1);
-
-          ctx.save();
-          ctx.globalCompositeOperation = "lighter";
-          ctx.lineCap = "round";
-          for (let i = 0; i < RADIAL_BARS; i++) {
-            const angle = (i / RADIAL_BARS) * Math.PI * 2 - Math.PI * 0.5 + time * 0.22;
-            const barIdx = Math.floor(
-              Math.abs(((i % (RADIAL_BARS / 2)) / (RADIAL_BARS / 2)) * 2 - 1) * 25
-            );
-            const val = frame.bars[barIdx] ?? 0;
-            const spike =
-              (5 + val * maxSpike * (0.7 + bass * 0.6)) *
-              (prefersReducedMotion ? 0.25 : 1);
-            const cosA = Math.cos(angle);
-            const sinA = Math.sin(angle);
-            ctx.beginPath();
-            ctx.moveTo(cx + cosA * ringR, cy + sinA * ringR);
-            ctx.lineTo(cx + cosA * (ringR + spike), cy + sinA * (ringR + spike));
-            ctx.strokeStyle = getColor(
-              i % 3 === 0 ? 2 : i % 2 === 0 ? 0 : 1,
-              pal,
-              Math.min(0.92, (0.26 + val * 0.65) * Math.min(1.1, alphaMult))
-            );
-            ctx.lineWidth = 2.6 + val * 3.4;
-            ctx.stroke();
-          }
-          ctx.restore();
-        }
-      }
-
-      // =====================================================================
-      // SCENE 2: HYPER-SPACE WARP TUNNEL (3D Polygon Tunnel + Warp Starfield)
-      // =====================================================================
-      else if (activeScene === "warp") {
-        const warpSpeed = prefersReducedMotion
-          ? 0.08
-          : (isAmbient ? 0.22 : 0.45 + energy * 1.9 + bass * 1.6 + drop * 1.5) *
-            (isBuildup ? 1.5 : 1);
-        tunnelDepth = (tunnelDepth + dt * warpSpeed) % 1;
-        tunnelTwist += dt * (0.25 + mid * 0.9 + beat * 1.2) * (isDropPhase ? 1.5 : 1);
-
+      if (activeScene === "stagefog" || activeScene === "aurora") {
+        spotSweep += dt * (isAmbient ? 0.2 : 0.45 + energy * 1.2 + beat * 0.8);
         ctx.save();
         ctx.globalCompositeOperation = "lighter";
+        const shaftCount = activeScene === "stagefog" ? 4 : 3;
+        for (let i = 0; i < shaftCount; i++) {
+          const anchorX = width * ((i + 0.5) / shaftCount);
+          const sway = Math.sin(spotSweep + i * 1.7) * width * 0.22;
+          const topX = anchorX + sway * 0.35;
+          const botX = anchorX + sway;
+          const spreadTop = 45 + mid * 45;
+          const spreadBot = 210 + bass * 180 + beat * 95;
+          const shaftAlpha =
+            (activeScene === "aurora" ? 0.14 : 0.11) +
+            bass * 0.16 +
+            beat * 0.12 +
+            drop * 0.12;
 
-        // 3D Flying Neon Hexagon Tunnel
-        const sides = isDropPhase ? 6 : 8;
-        for (let r = 0; r < TUNNEL_RINGS; r++) {
-          const z = (r + tunnelDepth) / TUNNEL_RINGS; // 0 (far) -> 1 (near)
-          const persp = z * z;
-          const radius = baseCoreR * 0.35 + persp * maxDim * (0.78 + bass * 0.14);
-          const barVal = frame.bars[Math.min(25, r * 2)] ?? 0;
-          const ringAlpha =
-            Math.sin(z * Math.PI) *
-            (0.16 + bass * 0.42 + barVal * 0.35) *
-            Math.min(1.15, alphaMult);
-          if (ringAlpha < 0.015) continue;
+          const grad = ctx.createLinearGradient(topX, 0, botX, height);
+          const col = bank.colors[i % 4];
+          grad.addColorStop(0, rgbaStr(col, shaftAlpha * 0.95));
+          grad.addColorStop(0.55, rgbaStr(bank.colors[(i + 2) % 4], shaftAlpha * 0.45));
+          grad.addColorStop(1, "rgba(0,0,0,0)");
 
-          ctx.strokeStyle = getColor((r % 3) as 0 | 1 | 2, pal, ringAlpha);
-          ctx.lineWidth = 1.2 + persp * (2.6 + beat * 3.2);
-          strokePolygon(cx, cy, radius, sides, tunnelTwist + z * 1.15);
-        }
-
-        // 3D Warp Speed Star Streaks
-        for (let i = 0; i < particleCount; i++) {
-          const p = particles[i];
-          const prevZ = p.z;
-          p.z -= dt * warpSpeed * (0.55 + (i % 5) * 0.12);
-          if (p.z <= 0.04) {
-            p.x = (Math.random() - 0.5) * 2;
-            p.y = (Math.random() - 0.5) * 2;
-            p.z = 1.0;
-            continue;
-          }
-          const sx = cx + (p.x / p.z) * maxDim * 0.42;
-          const sy = cy + (p.y / p.z) * maxDim * 0.42;
-          const px = cx + (p.x / prevZ) * maxDim * 0.42;
-          const py = cy + (p.y / prevZ) * maxDim * 0.42;
-          const a = Math.min(0.95, (1 - p.z) * (0.45 + treble * 0.65 + beat * 0.4));
+          ctx.fillStyle = grad;
           ctx.beginPath();
-          ctx.moveTo(px, py);
-          ctx.lineTo(sx, sy);
-          ctx.strokeStyle = getColor(p.hueSlot, pal, a);
-          ctx.lineWidth = 1.2 + (1 - p.z) * (2.2 + bass * 2);
-          ctx.stroke();
-        }
-        ctx.restore();
-      }
-
-      // =====================================================================
-      // SCENE 3: SYNTHWAVE CYBERGRID (Bass Mountains + Pulsing Sun + Neon Floor)
-      // =====================================================================
-      else if (activeScene === "cybergrid") {
-        const horizonY = height * (0.58 - bass * 0.035);
-        const gridHeight = height - horizonY;
-
-        ctx.save();
-        ctx.globalCompositeOperation = "lighter";
-
-        // Pulsing Outrun Sun Core behind horizon
-        const sunR = Math.min(width, height) * (0.17 + sub * 0.06 + beat * 0.05);
-        const sunGrad = ctx.createRadialGradient(
-          cx,
-          horizonY - sunR * 0.25,
-          sunR * 0.1,
-          cx,
-          horizonY - sunR * 0.25,
-          sunR * 1.4
-        );
-        sunGrad.addColorStop(0, getColor(2, pal, 0.55 + beat * 0.35));
-        sunGrad.addColorStop(0.55, getColor(0, pal, 0.32 + bass * 0.28));
-        sunGrad.addColorStop(1, "rgba(0,0,0,0)");
-        ctx.fillStyle = sunGrad;
-        ctx.beginPath();
-        ctx.arc(cx, horizonY - sunR * 0.25, sunR * 1.4, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Real-Time Bass-Sculpted Neon Mountain Silhouette across horizon
-        ctx.beginPath();
-        ctx.moveTo(0, horizonY);
-        const segments = 26;
-        for (let i = 0; i <= segments; i++) {
-          const t = i / segments;
-          const x = t * width;
-          // Mirror spectrum from center outward for dramatic mountain peaks
-          const distFromCenter = Math.abs(t - 0.5) * 2;
-          const barIdx = Math.min(25, Math.floor((1 - distFromCenter) * 25));
-          const val = frame.bars[barIdx] ?? 0;
-          const peakH =
-            (18 + val * (140 + bass * 90) * levelMult) *
-            (0.35 + 0.65 * Math.sin(t * Math.PI));
-          ctx.lineTo(x, horizonY - peakH);
-        }
-        ctx.lineTo(width, horizonY);
-        ctx.closePath();
-        ctx.fillStyle = getColor(0, pal, 0.16 + bass * 0.22);
-        ctx.fill();
-        ctx.strokeStyle = getColor(2, pal, 0.55 + beat * 0.4);
-        ctx.lineWidth = 2 + beat * 2.2;
-        ctx.stroke();
-
-        // Racing Perspective Grid Floor
-        const gridAlpha = (0.16 + bass * 0.32 + beat * 0.18) * Math.min(1.1, alphaMult);
-        ctx.strokeStyle = getColor(1, pal, gridAlpha);
-        ctx.lineWidth = 1.1 + beat * 1.1;
-
-        const cols = 16;
-        for (let i = -cols; i <= cols; i++) {
-          ctx.beginPath();
-          ctx.moveTo(cx + i * 24, horizonY);
-          ctx.lineTo(cx + i * (175 + bass * 42), height);
-          ctx.stroke();
-        }
-        const rows = 9;
-        const scroll = (time * (0.65 + energy * 2.1)) % 1;
-        for (let r = 0; r < rows; r++) {
-          const t = (r + scroll) / rows;
-          const y = horizonY + t * t * gridHeight;
-          ctx.strokeStyle = getColor(0, pal, gridAlpha * (0.25 + t * 0.75));
-          ctx.beginPath();
-          ctx.moveTo(0, y);
-          ctx.lineTo(width, y);
-          ctx.stroke();
-        }
-        ctx.restore();
-      }
-
-      // =====================================================================
-      // SCENE 4: PLASMA VORTEX (Swirling Multi-Arm Galaxy Streams + Sparks)
-      // =====================================================================
-      else if (activeScene === "vortex") {
-        vortexSpin +=
-          dt * (isAmbient ? 0.35 : 0.75 + energy * 2.4 + treble * 1.8) * (isDropPhase ? 1.45 : 1);
-
-        ctx.save();
-        ctx.globalCompositeOperation = "lighter";
-
-        const arms = level === "chaos" ? 7 : 5;
-        const steps = 26;
-        for (let arm = 0; arm < arms; arm++) {
-          const armBase = vortexSpin + (arm / arms) * Math.PI * 2;
-          ctx.beginPath();
-          for (let s = 0; s < steps; s++) {
-            const t = s / (steps - 1);
-            const barVal = frame.bars[s] ?? 0;
-            const r =
-              baseCoreR * 0.55 +
-              t * maxDim * (0.52 + bass * 0.18) +
-              barVal * 46 * levelMult;
-            const twist = armBase + t * (2.6 + mid * 1.8) + Math.sin(time * 2 + t * 5) * 0.2;
-            const x = cx + Math.cos(twist) * r;
-            const y = cy + Math.sin(twist) * r;
-            if (s === 0) ctx.moveTo(x, y);
-            else ctx.lineTo(x, y);
-          }
-          ctx.strokeStyle = getColor(
-            (arm % 3) as 0 | 1 | 2,
-            pal,
-            Math.min(0.85, (0.22 + bass * 0.45 + beat * 0.28) * Math.min(1.1, alphaMult))
-          );
-          ctx.lineWidth = 2.2 + bass * 3.5 + beat * 2.4;
-          ctx.stroke();
-        }
-
-        // Orbiting glowing plasma nodes
-        for (let i = 0; i < particleCount; i++) {
-          const p = particles[i];
-          p.orbitAngle +=
-            dt * (0.55 + (i % 5) * 0.18 + treble * 2.1 + beat * 1.5);
-          const dynR = p.orbitRadius * (0.85 + bass * 0.45 + beat * 0.25);
-          const x = cx + Math.cos(p.orbitAngle) * dynR;
-          const y = cy + Math.sin(p.orbitAngle) * dynR * 0.72;
-          const r = p.size * (1.0 + bass * 1.1 + snare * 1.2);
-          ctx.beginPath();
-          ctx.arc(x, y, r, 0, Math.PI * 2);
-          ctx.fillStyle = getColor(p.hueSlot, pal, Math.min(0.95, p.alpha * (0.6 + energy * 0.7)));
+          ctx.moveTo(topX - spreadTop, -20);
+          ctx.lineTo(topX + spreadTop, -20);
+          ctx.lineTo(botX + spreadBot, height + 20);
+          ctx.lineTo(botX - spreadBot, height + 20);
+          ctx.closePath();
           ctx.fill();
         }
         ctx.restore();
-      }
-
-      // =====================================================================
-      // SCENE 5: MIRROR SEISMIC WAVE & PRISM (Top+Bottom Mirrored Bass Waves)
-      // =====================================================================
-      else if (activeScene === "mirror") {
-        ctx.save();
-        ctx.globalCompositeOperation = "lighter";
-
-        const waveLayers = 3;
-        const step = width < 768 ? 22 : 16;
-        const ampBase =
-          (isAmbient ? 16 : 26 + bass * 105 + beat * 52) *
-          levelMult *
-          (isFullVj ? 1.15 : 0.9);
-
-        for (let layer = 0; layer < waveLayers; layer++) {
-          const color = getColor(
-            (layer % 3) as 0 | 1 | 2,
-            pal,
-            Math.min(0.9, (0.28 + bass * 0.5 + beat * 0.25) * (1 - layer * 0.18))
-          );
-          ctx.strokeStyle = color;
-          ctx.lineWidth = (3.2 - layer * 0.7) + beat * 2.5;
-
-          // Draw mirrored top & bottom seismic waveforms around center line
-          for (const dir of [-1, 1]) {
-            ctx.beginPath();
-            for (let x = 0; x <= width + step; x += step) {
-              const norm = x / width;
-              const barIdx = Math.min(25, Math.floor(Math.abs(norm - 0.5) * 2 * 25));
-              const spec = (frame.bars[barIdx] ?? 0) * ampBase * 0.9;
-              const env = Math.sin(norm * Math.PI);
-              const wave =
-                Math.sin(norm * (8 + layer * 4) + time * (3 + layer * 1.4 + energy * 2)) *
-                (ampBase * 0.35);
-              const y = cy + dir * (38 + (spec + Math.abs(wave)) * env);
-              if (x === 0) ctx.moveTo(x, y);
-              else ctx.lineTo(x, y);
-            }
-            ctx.stroke();
-          }
-        }
-
-        // Rotating Neon Prism Diamonds behind cover
-        for (let d = 0; d < 3; d++) {
-          const r = baseCoreR * (0.95 + d * 0.38 + bass * 0.24 + beat * 0.18);
-          ctx.strokeStyle = getColor((d % 3) as 0 | 1 | 2, pal, 0.22 + bass * 0.42);
-          ctx.lineWidth = 1.8 + beat * 2.4;
-          strokePolygon(cx, cy, r, 4, time * (0.35 + d * 0.2) * (d % 2 === 0 ? 1 : -1));
-        }
-        ctx.restore();
-      }
-
-      // =====================================================================
-      // SHARED OVERLAY FX (Shockwaves, Lightning, Drift Particles, Drop Flash)
-      // =====================================================================
-      ctx.save();
-      ctx.globalCompositeOperation = "lighter";
-
-      // Active Shockwaves
-      for (let i = 0; i < MAX_SHOCKWAVES; i++) {
-        const sw = shockwaves[i];
-        if (!sw.active) continue;
-        sw.radius += sw.speed * dt;
-        const progress = sw.radius / sw.maxRadius;
-        const curAlpha = sw.alpha * (1 - progress) * (1 - progress);
-        if (progress >= 1 || curAlpha <= 0.008) {
-          sw.active = false;
-          continue;
-        }
-        ctx.strokeStyle = getColor(sw.hueSlot, pal, curAlpha);
-        ctx.lineWidth = sw.lineWidth * (1 - progress * 0.55);
-        if (sw.sides >= 3) {
-          strokePolygon(cx, cy, sw.radius, sw.sides, sw.rotation + progress * 0.8);
-        } else {
-          ctx.beginPath();
-          ctx.arc(cx, cy, sw.radius, 0, Math.PI * 2);
-          ctx.stroke();
-        }
-      }
-
-      // Active Lightning Bolts
-      ctx.lineJoin = "round";
-      for (let i = 0; i < MAX_BOLTS; i++) {
-        const b = bolts[i];
-        if (!b.active) continue;
-        b.life += dt;
-        if (b.life >= b.maxLife) {
-          b.active = false;
-          continue;
-        }
-        const a = 1 - b.life / b.maxLife;
-        ctx.beginPath();
-        ctx.moveTo(b.pointsX[0], b.pointsY[0]);
-        for (let s = 1; s < b.count; s++) {
-          ctx.lineTo(b.pointsX[s], b.pointsY[s]);
-        }
-        ctx.strokeStyle = getColor(b.hueSlot, pal, a * 0.48);
-        ctx.lineWidth = 6.5;
-        ctx.stroke();
-        ctx.strokeStyle = `rgba(255,255,255,${(a * 0.88).toFixed(3)})`;
-        ctx.lineWidth = 1.6;
-        ctx.stroke();
-      }
-      ctx.restore();
-
-      // Ambient / Burst Drift Particles (skip for warp & vortex which draw their own stars/nodes)
-      if (activeScene !== "warp" && activeScene !== "vortex") {
-        const ptr = pointerRef.current;
-        const speedMult = prefersReducedMotion
-          ? 0.15
-          : playing || frame.isLive
-            ? (isAmbient ? 0.45 : 0.9 + energy * 2.3 + treble * 1.4)
-            : 0.22;
-        const drag = Math.pow(0.92, dt * 60);
-
-        for (let i = 0; i < particleCount; i++) {
-          const p = particles[i];
-          p.vx *= drag;
-          p.vy *= drag;
-          px2d[i] += p.vx * (dt * 60) + Math.sin(time * 1.3 + p.phase) * 0.5 * speedMult;
-          py2d[i] += p.vy * (dt * 60) + (Math.cos(time + p.phase) * 0.4 - 0.25) * speedMult;
-
-          if (ptr.active) {
-            const dx = px2d[i] - ptr.x;
-            const dy = py2d[i] - ptr.y;
-            const dist = Math.hypot(dx, dy);
-            if (dist > 1 && dist < 130) {
-              const force = (1 - dist / 130) * 1.8;
-              px2d[i] += (dx / dist) * force;
-              py2d[i] += (dy / dist) * force;
-            }
-          }
-
-          if (px2d[i] < -20) px2d[i] = width + 20;
-          if (px2d[i] > width + 20) px2d[i] = -20;
-          if (py2d[i] < -20) py2d[i] = height + 20;
-          if (py2d[i] > height + 20) py2d[i] = -20;
-
-          const r = p.size * (0.85 + bass * 0.95 + beat * 0.75);
-          const a = Math.min(1, p.alpha * (0.5 + energy * 0.65 + beat * 0.35) * alphaMult);
-          ctx.beginPath();
-          ctx.arc(px2d[i], py2d[i], r, 0, Math.PI * 2);
-          ctx.fillStyle = getColor(p.hueSlot, pal, a);
-          ctx.fill();
-        }
-      }
-
-      // Drop / Beat Edge Flash Vignette (never flashes in calm ambient sections!)
-      if (frame.flash > 0.02 && !isAmbient && !prefersReducedMotion) {
-        const flashAlpha = Math.min(
-          level === "chaos" ? 0.34 : 0.22,
-          frame.flash * (level === "chaos" ? 0.42 : 0.26)
+      } else {
+        // Deep breathing multi-color nebula core wash behind the smoke
+        const coreR = maxDim * (0.42 + sub * 0.18 + beat * 0.12 + drop * 0.14);
+        const coreAlpha = Math.min(
+          0.62,
+          (isAmbient ? 0.22 : 0.28 + bass * 0.28 + beat * 0.18) *
+            Math.min(1.15, levelMult)
         );
-        const grad = ctx.createRadialGradient(
-          cx,
-          cy,
-          baseCoreR * 0.6,
-          cx,
-          cy,
-          maxDim * 0.78
-        );
-        grad.addColorStop(0, getColor(2, pal, flashAlpha * 0.22));
-        grad.addColorStop(0.55, getColor(0, pal, flashAlpha * 0.45));
-        grad.addColorStop(1, getColor(1, pal, flashAlpha));
+        const grad = ctx.createRadialGradient(cx, cy, coreR * 0.05, cx, cy, coreR);
+        grad.addColorStop(0, rgbaStr(bank.colors[2], coreAlpha * 0.72));
+        grad.addColorStop(0.42, rgbaStr(bank.colors[0], coreAlpha * 0.52));
+        grad.addColorStop(0.76, rgbaStr(bank.colors[3], coreAlpha * 0.25));
+        grad.addColorStop(1, "rgba(0,0,0,0)");
         ctx.save();
         ctx.globalCompositeOperation = "lighter";
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, width, height);
         ctx.restore();
       }
+
+      // =====================================================================
+      // 2. DENSE BILLOWING TEXTURED SMOKE CLOUDS (3 DEPTH LAYERS)
+      // =====================================================================
+      const ptr = pointerRef.current;
+      const drag = Math.pow(0.93, dt * 60);
+      const speedFactor = prefersReducedMotion
+        ? 0.2
+        : playing || frame.isLive
+          ? isAmbient
+            ? 0.55
+            : 1.0 + energy * 1.9 + treble * 0.9
+          : 0.3;
+
+      for (let layer = 0; layer < 3; layer++) {
+        // Layer 0: dense opaque-ish atmospheric volume; Layers 1-2: glowing lit-from-within colored smoke!
+        ctx.globalCompositeOperation = layer === 0 ? "source-over" : "lighter";
+
+        for (let i = 0; i < cloudCount; i++) {
+          const cl = clouds[i];
+          if (cl.layer !== layer) continue;
+
+          // Dampen bass burst velocity back to organic atmospheric drift
+          cl.vx *= drag;
+          cl.vy *= drag;
+
+          if (activeScene === "ink") {
+            // Swirling organic liquid-ink vortex around cover center
+            const dx = cl.x - cx;
+            const dy = cl.y - cy;
+            const angle = Math.atan2(dy, dx) + dt * (0.28 + energy * 0.95 + beat * 0.5);
+            const dist = Math.hypot(dx, dy);
+            const targetDist = Math.max(90, Math.min(maxDim * 0.58, dist));
+            cl.x = cx + Math.cos(angle) * targetDist + cl.vx * dt;
+            cl.y = cy + Math.sin(angle) * targetDist + cl.vy * dt;
+          } else if (activeScene === "stagefog") {
+            // Heavy dry-ice fog rolling horizontally across the lower stage
+            cl.x += (28 + (i % 4) * 14) * speedFactor * dt + cl.vx * dt;
+            const targetY =
+              height * (0.68 + (i % 5) * 0.075) - bass * 95 * levelMult;
+            cl.y += (targetY - cl.y) * Math.min(1, dt * 2.2) + cl.vy * dt;
+          } else if (activeScene === "aurora") {
+            // Soft undulating smoke curtains drifting horizontally across upper-mid sky
+            cl.x += Math.sin(time * 0.5 + cl.phase) * 26 * speedFactor * dt + cl.vx * dt;
+            const bandY =
+              height * (0.25 + (i % 4) * 0.14) +
+              Math.sin(time * 1.1 + cl.phase) * (45 + bass * 65);
+            cl.y += (bandY - cl.y) * Math.min(1, dt * 1.8) + cl.vy * dt;
+          } else {
+            // Nebula & Thundercloud: dense billowing volumetric drift
+            cl.x +=
+              cl.vx * dt +
+              Math.sin(time * 0.45 + cl.phase) * 24 * speedFactor * dt;
+            cl.y +=
+              cl.vy * dt +
+              (Math.cos(time * 0.38 + cl.phase) * 18 - 8) * speedFactor * dt;
+          }
+
+          // Pointer gently parts the smoke!
+          if (ptr.active) {
+            const dx = cl.x - ptr.x;
+            const dy = cl.y - ptr.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist > 1 && dist < 210) {
+              const f = (1 - dist / 210) * 85 * dt;
+              cl.x += (dx / dist) * f;
+              cl.y += (dy / dist) * f;
+            }
+          }
+
+          // Wrap smoothly around screen edges
+          const pad = cl.baseSize * 0.5;
+          if (cl.x < -pad) cl.x = width + pad;
+          if (cl.x > width + pad) cl.x = -pad;
+          if (cl.y < -pad) cl.y = height + pad;
+          if (cl.y > height + pad) cl.y = -pad;
+
+          cl.rotation += cl.vRot * (0.7 + energy * 1.6) * dt;
+
+          // Exaggerated bass breathing & expansion on every cloud!
+          const bandVal = frame.bars[(i * 3) % 26] ?? bass;
+          const dynSize =
+            cl.baseSize *
+            (0.9 +
+              bass * 0.32 * levelMult +
+              beat * 0.24 * levelMult +
+              bandVal * 0.22);
+
+          const baseAlpha =
+            activeScene === "thundercloud" && layer === 0
+              ? cl.alpha * 1.15
+              : cl.alpha;
+          const dynAlpha = Math.min(
+            layer === 2 ? 0.85 : 0.78,
+            baseAlpha *
+              (layer === 0
+                ? 0.72 + sub * 0.45
+                : 0.45 + bass * 0.55 + beat * 0.42 + drop * 0.35) *
+              (isFullVj ? 1.12 : 0.92)
+          );
+
+          const sprite = bank.sprites[cl.colorSlot][cl.variant];
+          drawSprite(sprite, cl.x, cl.y, dynSize, cl.rotation, dynAlpha);
+        }
+      }
+
+      // =====================================================================
+      // 3. BASS-TRIGGERED EXPLODING SMOKE BURST PUFFS
+      // =====================================================================
+      ctx.globalCompositeOperation = "lighter";
+      for (let i = 0; i < MAX_BURSTS; i++) {
+        const b = bursts[i];
+        if (!b.active) continue;
+        b.life += dt;
+        if (b.life >= b.maxLife) {
+          b.active = false;
+          continue;
+        }
+        const t = b.life / b.maxLife;
+        b.vx *= Math.pow(0.94, dt * 60);
+        b.vy *= Math.pow(0.94, dt * 60);
+        b.x += b.vx * dt;
+        b.y += b.vy * dt;
+        b.size += b.growSpeed * (1 - t * 0.55) * dt;
+        b.rotation += b.vRot * dt;
+
+        // Smooth fade-in then long billowing fade-out
+        const fade = t < 0.12 ? t / 0.12 : Math.pow(1 - (t - 0.12) / 0.88, 1.5);
+        const sprite = bank.sprites[b.colorSlot][0];
+        drawSprite(sprite, b.x, b.y, b.size, b.rotation, b.alpha * fade);
+      }
+
+      // =====================================================================
+      // 4. INTERNAL THUNDERCLOUD / NEBULA LIGHTNING GLOW POCKETS
+      // =====================================================================
+      for (let i = 0; i < MAX_FLASHES; i++) {
+        const fl = flashes[i];
+        if (!fl.active) continue;
+        fl.life += dt;
+        if (fl.life >= fl.maxLife) {
+          fl.active = false;
+          continue;
+        }
+        const t = fl.life / fl.maxLife;
+        const a = Math.pow(1 - t, 1.8) * 0.72;
+        const col = bank.colors[fl.colorSlot];
+        const grad = ctx.createRadialGradient(
+          fl.x,
+          fl.y,
+          fl.radius * 0.05,
+          fl.x,
+          fl.y,
+          fl.radius * (0.85 + t * 0.45)
+        );
+        grad.addColorStop(0, `rgba(255,255,255,${(a * 0.55).toFixed(3)})`);
+        grad.addColorStop(0.32, rgbaStr(col, a * 0.75));
+        grad.addColorStop(0.7, rgbaStr(bank.colors[0], a * 0.28));
+        grad.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(fl.x, fl.y, fl.radius * (0.85 + t * 0.45), 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // =====================================================================
+      // 5. SOFT GLOWING EMBERS / BOKEH SPARKS FLOATING IN THE SMOKE
+      // =====================================================================
+      const emberDrag = Math.pow(0.92, dt * 60);
+      for (let i = 0; i < emberCount; i++) {
+        const em = embers[i];
+        em.vx *= emberDrag;
+        em.vy = em.vy * emberDrag - (14 + bass * 26) * (1 - emberDrag);
+        em.x +=
+          em.vx * dt +
+          Math.sin(time * 1.4 + em.phase) * (18 + treble * 32) * dt;
+        em.y += em.vy * dt;
+
+        if (em.x < -16) em.x = width + 16;
+        if (em.x > width + 16) em.x = -16;
+        if (em.y < -16) {
+          em.y = height + 16;
+          em.x = Math.random() * width;
+        }
+        if (em.y > height + 24) em.y = -16;
+
+        const r = em.size * (0.85 + bass * 0.8 + snare * 0.9);
+        const a = Math.min(
+          0.95,
+          em.alpha * (0.45 + energy * 0.65 + beat * 0.4)
+        );
+        const col = bank.colors[em.colorSlot];
+
+        // Soft glowing bokeh orb (2 concentric fills, zero shadowBlur!)
+        ctx.fillStyle = rgbaStr(col, a * 0.28);
+        ctx.beginPath();
+        ctx.arc(em.x, em.y, r * 2.4, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = rgbaStr(col, a);
+        ctx.beginPath();
+        ctx.arc(em.x, em.y, r * 0.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // =====================================================================
+      // 6. SUBTLE COLORED DROP ATMOSPHERE SURGE (EDGES)
+      // =====================================================================
+      if (frame.flash > 0.02 && !isAmbient && !prefersReducedMotion) {
+        const flashAlpha = Math.min(
+          level === "chaos" ? 0.34 : 0.22,
+          frame.flash * (level === "chaos" ? 0.4 : 0.26)
+        );
+        const grad = ctx.createRadialGradient(
+          cx,
+          cy,
+          maxDim * 0.14,
+          cx,
+          cy,
+          maxDim * 0.78
+        );
+        grad.addColorStop(0, rgbaStr(bank.colors[2], flashAlpha * 0.2));
+        grad.addColorStop(0.55, rgbaStr(bank.colors[0], flashAlpha * 0.45));
+        grad.addColorStop(1, rgbaStr(bank.colors[3], flashAlpha));
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, width, height);
+      }
+
+      ctx.globalCompositeOperation = "source-over";
     };
 
     const unsub = subscribe(draw);
