@@ -50,7 +50,11 @@ import { formatDuration } from "../utils";
 import { AUDIO_PRESET_LIST } from "./AudioStudioModal";
 import { useTrackMenu } from "./TrackContextMenu";
 import { useActionFeedback } from "./ActionFeedback";
-import { VisualizerCanvas } from "./VisualizerCanvas";
+import {
+  VisualizerCanvas,
+  VISUAL_SCENE_LIST,
+  type VisualScenePreset,
+} from "./VisualizerCanvas";
 import { CinemaLyricsStage } from "./CinemaLyricsStage";
 import {
   useAudioReactor,
@@ -155,7 +159,9 @@ export function FullPlayer({
   const [vjBgEnabled, setVjBgEnabled] = useState(true);
   const [reactorIntensity, setReactorIntensity] =
     useState<ReactorIntensity>("extreme");
+  const [scenePreset, setScenePreset] = useState<VisualScenePreset>("auto");
   const [showAudioMenu, setShowAudioMenu] = useState(false);
+  const [dismissLiveHint, setDismissLiveHint] = useState(false);
   const [isSeeking, setIsSeeking] = useState(false);
   const [localSeekPos, setLocalSeekPos] = useState(0);
   const [previousVolume, setPreviousVolume] = useState(volume || 80);
@@ -182,6 +188,9 @@ export function FullPlayer({
     isPlaying,
     audioFilter,
     intensity: reactorIntensity,
+    trackId: currentTrack?.id ?? "",
+    position,
+    duration: currentTrack?.duration ?? 0,
   });
 
   // Direct DOM reactive updates (60fps GPU-composited transforms, 0 React re-renders)
@@ -195,13 +204,13 @@ export function FullPlayer({
           : reactorIntensity === "extreme"
             ? 1.0
             : 0.55;
+      const isAmbient = frame.phase === "ambient";
 
-      // 1. Bass Screen Shake on the whole stage
+      // 1. Bass Screen Shake on the whole stage (suppressed during calm ambient parts)
       if (stageShakeRef.current) {
         if (
-          frame.shakeX !== 0 ||
-          frame.shakeY !== 0 ||
-          frame.shakeRot !== 0
+          !isAmbient &&
+          (frame.shakeX !== 0 || frame.shakeY !== 0 || frame.shakeRot !== 0)
         ) {
           stageShakeRef.current.style.transform = `translate3d(${frame.shakeX.toFixed(2)}px, ${frame.shakeY.toFixed(2)}px, 0) rotate(${frame.shakeRot.toFixed(3)}deg)`;
         } else if (stageShakeRef.current.style.transform !== "") {
@@ -211,28 +220,29 @@ export function FullPlayer({
 
       // 2. Exaggerated Cover Art Bass Kick Zoom
       if (coverPulseRef.current) {
-        const scale =
-          1 +
-          (frame.bass * 0.065 + frame.beat * 0.085 + frame.drop * 0.075) * mult;
+        const scale = isAmbient
+          ? 1 + frame.bass * 0.025
+          : 1 +
+            (frame.bass * 0.068 + frame.beat * 0.09 + frame.drop * 0.08) * mult;
         coverPulseRef.current.style.transform = `scale3d(${scale.toFixed(4)}, ${scale.toFixed(4)}, 1)`;
       }
 
       // 3. Dynamic Neon Bloom Halo behind cover
       if (haloRef.current) {
         const haloScale =
-          0.95 + (frame.bass * 0.35 + frame.beat * 0.28 + frame.drop * 0.25) * mult;
+          0.95 + (frame.bass * 0.36 + frame.beat * 0.28 + frame.drop * 0.26) * mult;
         const haloOpacity = Math.min(
           1,
-          (isPlaying || frame.isLive ? 0.5 : 0.25) +
-            (frame.bass * 0.35 + frame.beat * 0.25) * mult
+          (isPlaying || frame.isLive ? 0.45 : 0.22) +
+            (frame.bass * 0.38 + frame.beat * 0.25) * mult
         );
         haloRef.current.style.transform = `scale3d(${haloScale.toFixed(3)}, ${haloScale.toFixed(3)}, 1)`;
         haloRef.current.style.opacity = haloOpacity.toFixed(3);
       }
 
       // 4. RGB Chromatic Aberration Glitch Split on heavy kicks/drops
-      const chromaShift = frame.chroma * 14 * mult;
-      const chromaOpacity = Math.min(0.75, frame.chroma * 0.65 * mult);
+      const chromaShift = isAmbient ? 0 : frame.chroma * 15 * mult;
+      const chromaOpacity = isAmbient ? 0 : Math.min(0.78, frame.chroma * 0.68 * mult);
       if (chromaLeftRef.current) {
         if (chromaOpacity > 0.02) {
           chromaLeftRef.current.style.opacity = chromaOpacity.toFixed(3);
@@ -256,7 +266,7 @@ export function FullPlayer({
         const el = bars[i];
         if (!el) continue;
         const val = frame.bars[i] ?? 0;
-        const sy = Math.max(0.08, Math.min(1, 0.1 + val * (0.95 + frame.beat * 0.25)));
+        const sy = Math.max(0.08, Math.min(1, 0.08 + val * (0.96 + frame.beat * 0.25)));
         el.style.transform = `scaleY(${sy.toFixed(3)})`;
       }
     };
@@ -269,6 +279,16 @@ export function FullPlayer({
       prev === "normal" ? "extreme" : prev === "extreme" ? "chaos" : "normal"
     );
   };
+
+  const cycleScenePreset = () => {
+    setScenePreset((prev) => {
+      const idx = VISUAL_SCENE_LIST.findIndex((s) => s.id === prev);
+      return VISUAL_SCENE_LIST[(idx + 1) % VISUAL_SCENE_LIST.length].id;
+    });
+  };
+
+  const currentSceneLabel =
+    VISUAL_SCENE_LIST.find((s) => s.id === scenePreset)?.label ?? "Oto";
 
   const intensityLabel =
     reactorIntensity === "chaos"
@@ -530,6 +550,7 @@ export function FullPlayer({
             audioFilter={audioFilter}
             stageMode={stageMode}
             reactorIntensity={reactorIntensity}
+            scenePreset={scenePreset}
             subscribe={subscribeAudioFrame}
           />
         )}
@@ -675,6 +696,16 @@ export function FullPlayer({
             )}
           </div>
 
+          {/* Visual Scene Style Cycler (Oto + 5 Distinct Scenes) */}
+          <button
+            onClick={cycleScenePreset}
+            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-semibold border bg-white/[0.06] border-white/12 text-neutral-200 hover:bg-white/[0.14] cursor-pointer btn-tactile"
+            title="Görsel Sahne Stilini Değiştir (Oto: şarkıya ve drop'lara göre kendisi değişir)"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-fuchsia-300" />
+            <span>{scenePreset === "auto" ? "Oto Stil" : currentSceneLabel}</span>
+          </button>
+
           {/* Reactor Intensity Cycler (Normal / Abartı / Kaos) */}
           <button
             onClick={cycleReactorIntensity}
@@ -732,7 +763,7 @@ export function FullPlayer({
       </div>
 
       {/* Non-intrusive Live Audio Hint Banner */}
-      {audioStatusError && (
+      {audioStatusError ? (
         <div className="relative z-20 mx-auto mt-2 px-3.5 py-1.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-100 text-xs flex items-center gap-2 backdrop-blur-md">
           <span>{audioStatusError}</span>
           <button
@@ -743,6 +774,39 @@ export function FullPlayer({
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
+      ) : (
+        audioSourceMode === "sim" &&
+        isPlaying &&
+        !dismissLiveHint && (
+          <div className="relative z-20 mx-auto mt-2 px-3 py-1.5 rounded-full bg-black/55 border border-white/12 text-neutral-200 text-xs flex items-center gap-2 backdrop-blur-md shadow-lg">
+            <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
+            <span className="hidden sm:inline">
+              Gerçek Discord sesine kilitlemek için:
+            </span>
+            <button
+              onClick={() => void startSystemAudio()}
+              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-400/45 text-emerald-200 font-semibold cursor-pointer transition-colors"
+            >
+              <MonitorSpeaker className="w-3 h-3" />
+              <span>Sistem Sesi Bağla</span>
+            </button>
+            <button
+              onClick={() => void startMicAudio()}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 hover:bg-white/20 text-neutral-200 font-medium cursor-pointer transition-colors"
+              title="Mikrofon ile dinle"
+            >
+              <Mic className="w-3 h-3" />
+              <span>Mik</span>
+            </button>
+            <button
+              onClick={() => setDismissLiveHint(true)}
+              className="p-0.5 rounded-full hover:bg-white/15 text-neutral-400 hover:text-white cursor-pointer"
+              aria-label="Gizle"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )
       )}
 
       {/* Main Content */}
