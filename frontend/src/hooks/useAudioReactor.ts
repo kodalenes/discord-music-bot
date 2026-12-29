@@ -226,6 +226,8 @@ export function useAudioReactor({
     setSourceMode(beatMapRef.current ? "auto" : "sim");
   }, []);
 
+  const [retryNonce, setRetryNonce] = useState(0);
+
   // AUTOMATIC REAL TRACK AUDIO ANALYSIS — runs with zero user clicks whenever videoId changes!
   useEffect(() => {
     if (!active || !videoId) {
@@ -250,12 +252,12 @@ export function useAudioReactor({
       return;
     }
 
-    const controller = new AbortController();
+    let cancelled = false;
     beatMapRef.current = null;
     setSourceMode("analyzing");
 
-    void loadTrackBeatMap(videoId, pin, controller.signal).then((map) => {
-      if (controller.signal.aborted) return;
+    void loadTrackBeatMap(videoId, pin).then((map) => {
+      if (cancelled) return;
       if (analyserRef.current) return; // mic took over
       if (map) {
         beatMapRef.current = map;
@@ -267,9 +269,13 @@ export function useAudioReactor({
     });
 
     return () => {
-      controller.abort();
+      cancelled = true;
     };
-  }, [active, videoId]);
+  }, [active, videoId, retryNonce]);
+
+  const retryAutoAnalyze = useCallback(() => {
+    setRetryNonce((n) => n + 1);
+  }, []);
 
   const startMicAudio = useCallback(async () => {
     setStatusError(null);
@@ -690,6 +696,7 @@ export function useAudioReactor({
     syncOffsetMs,
     setSyncOffsetMs,
     clearError: useCallback(() => setStatusError(null), []),
+    retryAutoAnalyze,
     startMicAudio,
     stopMicAudio,
   };

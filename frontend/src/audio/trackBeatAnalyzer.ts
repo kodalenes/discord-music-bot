@@ -283,52 +283,77 @@ export function getCachedBeatMap(videoId: string): TrackBeatMap | null {
   return beatMapCache.get(videoId) ?? null;
 }
 
-export async function loadTrackBeatMap(
+async function fetchAndDecode(
   videoId: string,
   pin: string,
-  signal?: AbortSignal
+  preferLc: boolean
+): Promise<AudioBuffer | null> {
+  const qs = preferLc ? "?codec=lc" : "";
+  const res = await fetch(
+    `${API_URL}/api/track-audio/${encodeURIComponent(videoId)}${qs}`,
+    {
+      headers: { "x-access-pin": pin },
+    }
+  );
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+
+  const arrayBuffer = await res.arrayBuffer();
+  if (arrayBuffer.byteLength < 1024) {
+    throw new Error("Empty audio payload");
+  }
+
+  const AudioCtxCtor =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext })
+      .webkitAudioContext;
+  const ctx = new AudioCtxCtor();
+  try {
+    return await ctx.decodeAudioData(arrayBuffer.slice(0));
+  } finally {
+    void ctx.close().catch(() => {});
+  }
+}
+
+export async function loadTrackBeatMap(
+  videoId: string,
+  pin: string
 ): Promise<TrackBeatMap | null> {
   if (!videoId || !pin) return null;
 
   const existing = beatMapCache.get(videoId);
   if (existing) return existing;
 
+  // Never tie caller-scoped AbortSignals to the shared inflight promise
+  // (avoids React StrictMode mount/unmount aborting a shared request!)
   const inflight = inflightRequests.get(videoId);
   if (inflight) return inflight;
 
   const promise = (async (): Promise<TrackBeatMap | null> => {
     try {
-      const res = await fetch(
-        `${API_URL}/api/track-audio/${encodeURIComponent(videoId)}`,
-        {
-          headers: { "x-access-pin": pin },
-          signal,
-        }
-      );
-      if (!res.ok) return null;
-
-      const arrayBuffer = await res.arrayBuffer();
-      if (signal?.aborted || arrayBuffer.byteLength < 1024) return null;
-
-      const AudioCtxCtor =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext })
-          .webkitAudioContext;
-      const ctx = new AudioCtxCtor();
+      let audioBuffer: AudioBuffer | null = null;
       try {
-        const audioBuffer = await ctx.decodeAudioData(arrayBuffer.slice(0));
-        if (signal?.aborted) return null;
-        const map = analyzeAudioBuffer(videoId, audioBuffer);
-        beatMapCache.set(videoId, map);
-        if (beatMapCache.size > MAX_CACHE_ENTRIES) {
-          const oldest = beatMapCache.keys().next().value;
-          if (oldest) beatMapCache.delete(oldest);
-        }
-        return map;
-      } finally {
-        void ctx.close().catch(() => {});
+        audioBuffer = await fetchAndDecode(videoId, pin, false);
+      } catch (fastErr) {
+        console.warn(
+          "[BeatAnalyzer] Fast stream decode failed, retrying AAC-LC:",
+          fastErr
+        );
+        audioBuffer = await fetchAndDecode(videoId, pin, true);
       }
-    } catch {
+
+      if (!audioBuffer) return null;
+
+      const map = analyzeAudioBuffer(videoId, audioBuffer);
+      beatMapCache.set(videoId, map);
+      if (beatMapCache.size > MAX_CACHE_ENTRIES) {
+        const oldest = beatMapCache.keys().next().value;
+        if (oldest) beatMapCache.delete(oldest);
+      }
+      return map;
+    } catch (err) {
+      console.warn("[BeatAnalyzer] Failed to analyze track:", videoId, err);
       return null;
     } finally {
       inflightRequests.delete(videoId);

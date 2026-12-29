@@ -188,6 +188,7 @@ export function FullPlayer({
     syncOffsetMs,
     setSyncOffsetMs,
     clearError: clearAudioError,
+    retryAutoAnalyze,
     startMicAudio,
     stopMicAudio,
   } = useAudioReactor({
@@ -568,7 +569,7 @@ export function FullPlayer({
       </div>
 
       {/* Top Header */}
-      <div className="relative z-10 flex items-center justify-between gap-2 px-3 sm:px-8 py-2.5 sm:py-3.5 border-b border-white/[0.08] bg-black/25 backdrop-blur-md">
+      <div className="relative z-30 flex items-center justify-between gap-2 px-3 sm:px-8 py-2.5 sm:py-3.5 border-b border-white/[0.08] bg-black/25 backdrop-blur-md">
         <button
           onClick={onClose}
           className="inline-flex items-center gap-2 px-2.5 sm:px-3.5 py-2 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/10 text-white text-xs font-semibold cursor-pointer btn-tactile shrink-0"
@@ -661,14 +662,24 @@ export function FullPlayer({
                 <div className="px-1.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
                   Otomatik Şarkı Senkronu
                 </div>
-                <div className="px-2 py-1.5 rounded-xl bg-white/[0.05] text-[11px] text-neutral-300">
-                  {audioSourceMode === "auto"
-                    ? "Şarkının gerçek bas, kick ve drop haritasına otomatik kilitli."
-                    : audioSourceMode === "analyzing"
-                      ? "Şarkının gerçek ses dalgası analiz ediliyor..."
-                      : audioSourceMode === "mic"
-                        ? "Mikrofon üzerinden canlı dinleniyor."
-                        : "Bu şarkı için otomatik analiz bekleniyor."}
+                <div className="px-2 py-1.5 rounded-xl bg-white/[0.05] text-[11px] text-neutral-300 flex items-center justify-between gap-2">
+                  <span>
+                    {audioSourceMode === "auto"
+                      ? "Şarkının gerçek bas, kick ve drop haritasına otomatik kilitli."
+                      : audioSourceMode === "analyzing"
+                        ? "Şarkının gerçek ses dalgası analiz ediliyor..."
+                        : audioSourceMode === "mic"
+                          ? "Mikrofon üzerinden canlı dinleniyor."
+                          : "Otomatik analiz henüz bağlanmadı."}
+                  </span>
+                  {audioSourceMode === "sim" && currentVideoId && (
+                    <button
+                      onClick={() => retryAutoAnalyze()}
+                      className="shrink-0 px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 text-[10px] font-semibold cursor-pointer"
+                    >
+                      Tekrar Dene
+                    </button>
+                  )}
                 </div>
 
                 {/* Fine Sync Offset for Discord Audio Latency */}

@@ -2,7 +2,7 @@ import type { Express, Request, Response } from "express";
 import { ClientType, Innertube } from "youtubei.js";
 
 const VIDEO_ID_REGEX = /^[a-zA-Z0-9_-]{11}$/;
-const MAX_AUDIO_BYTES = 8 * 1024 * 1024; // 8 MB (~18 min of 48kbps audio)
+const MAX_AUDIO_BYTES = 14 * 1024 * 1024; // 14 MB
 
 interface CachedAudioUrl {
   url: string;
@@ -38,9 +38,11 @@ function getClient(type: "IOS" | "ANDROID"): Promise<Innertube> {
 }
 
 async function resolveAudioStreamUrl(
-  videoId: string
+  videoId: string,
+  preferLc: boolean
 ): Promise<{ url: string; mimeType: string } | null> {
-  const cached = urlCache.get(videoId);
+  const cacheKey = `${videoId}:${preferLc ? "lc" : "fast"}`;
+  const cached = urlCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return { url: cached.url, mimeType: cached.mimeType };
   }
@@ -54,20 +56,21 @@ async function resolveAudioStreamUrl(
         .filter((f) => f.mime_type?.startsWith("audio/") && Boolean(f.url))
         .sort((a, b) => (a.bitrate ?? 999_999) - (b.bitrate ?? 999_999));
 
-      // Prefer audio/mp4 (universally decoded by Web Audio decodeAudioData in Chrome/Safari/Firefox)
-      const best =
-        audioFormats.find((f) => f.mime_type?.startsWith("audio/mp4")) ??
-        audioFormats[0];
+      const best = preferLc
+        ? audioFormats.find((f) => f.mime_type?.includes("mp4a.40.2")) ??
+          audioFormats.find((f) => f.mime_type?.startsWith("audio/mp4")) ??
+          audioFormats[0]
+        : audioFormats.find((f) => f.mime_type?.startsWith("audio/mp4")) ??
+          audioFormats[0];
 
       if (best?.url) {
         const mimeType =
           best.mime_type?.split(";")[0]?.trim() || "audio/mp4";
-        urlCache.set(videoId, {
+        urlCache.set(cacheKey, {
           url: best.url,
           mimeType,
           expiresAt: Date.now() + 20 * 60 * 1000,
         });
-        // Keep cache bounded
         if (urlCache.size > 60) {
           const oldest = urlCache.keys().next().value;
           if (oldest) urlCache.delete(oldest);
@@ -110,6 +113,8 @@ export function registerAudioAnalyzeRoute(
       return;
     }
 
+    const preferLc = req.query.codec === "lc";
+
     const abortController = new AbortController();
     req.on("close", () => {
       if (!res.writableEnded) {
@@ -118,11 +123,15 @@ export function registerAudioAnalyzeRoute(
     });
 
     try {
-      const resolved = await resolveAudioStreamUrl(videoId);
+      const resolved = await resolveAudioStreamUrl(videoId, preferLc);
       if (!resolved) {
         res.status(404).json({ error: "Audio stream unavailable" });
         return;
       }
+
+      console.log(
+        `[AudioAnalyze] Streaming ${videoId} (${resolved.mimeType}, ${preferLc ? "lc" : "fast"})`
+      );
 
       const upstream = await fetch(resolved.url, {
         signal: abortController.signal,
@@ -132,7 +141,7 @@ export function registerAudioAnalyzeRoute(
       });
 
       if (!upstream.ok && upstream.status !== 206) {
-        urlCache.delete(videoId);
+        urlCache.delete(`${videoId}:${preferLc ? "lc" : "fast"}`);
         res.status(502).json({ error: `Upstream status ${upstream.status}` });
         return;
       }
