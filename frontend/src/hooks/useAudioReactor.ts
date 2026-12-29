@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { AudioFilterPreset, SyncTickPayload } from "../types";
 import { socket } from "../socket";
 import {
+  findNearestBeatDeltaMs,
   getCachedBeatMap,
   loadTrackBeatMap,
   type TrackBeatMap,
@@ -55,8 +56,9 @@ export interface AudioReactorFrame {
 const BAR_COUNT = 26;
 const FFT_SIZE = 1024;
 const PHASE_LOOKUP: MusicalPhase[] = ["ambient", "groove", "buildup", "drop"];
-// Lavalink buffer (200ms) + Discord client jitter/decode (~60ms) minus 20ms visual perception lead = ~240ms
-const BASE_DISCORD_PIPELINE_MS = 240;
+// Lavalink reports position of the frame leaving into Discord UDP:
+// Discord server + client Opus jitter buffer & audio output (~105ms) + half voicePingMs
+const BASE_DISCORD_PIPELINE_MS = 105;
 const SYNC_OFFSET_STORAGE_KEY = "muzik_reactor_sync_offset_ms";
 
 export function createEmptyReactorFrame(): AudioReactorFrame {
@@ -176,31 +178,61 @@ export function useAudioReactor({
     new Uint8Array(new ArrayBuffer(FFT_SIZE / 2))
   );
 
-  // Zero-rerender live Lavalink sync:tick ref (updated directly from Socket.io)
+  // Zero-rerender live Lavalink sync:tick + RTT ref (monotonic performance.now() clock!)
+  const rttMsRef = useRef(0);
+  const pllSecRef = useRef(-1);
   const liveTickRef = useRef({
     trackId: trackId || "",
     positionMs: positionMs ?? Math.round(position * 1000),
-    receivedAt: receivedAt ?? Date.now(),
+    receivedAtPerf: performance.now(),
+    receivedAtWall: receivedAt ?? Date.now(),
     speed: playbackSpeed,
     voicePingMs,
   });
 
   useEffect(() => {
     if (!active) return;
+
+    const measureRtt = () => {
+      if (!socket.connected) return;
+      const t0 = performance.now();
+      socket.emit("sync:ping", () => {
+        const rtt = Math.max(0, performance.now() - t0);
+        rttMsRef.current =
+          rttMsRef.current > 0 ? rttMsRef.current * 0.65 + rtt * 0.35 : rtt;
+      });
+    };
+
+    measureRtt();
+    const rttTimer = window.setInterval(measureRtt, 8000);
+
     const onSyncTick = (tick: SyncTickPayload) => {
       liveTickRef.current = {
         trackId: tick.trackId,
         positionMs: tick.positionMs,
-        receivedAt: Date.now(),
+        receivedAtPerf: performance.now(),
+        receivedAtWall: Date.now(),
         speed: tick.speed || 1.0,
         voicePingMs: tick.voicePingMs || 0,
       };
     };
     socket.on("sync:tick", onSyncTick);
     return () => {
+      window.clearInterval(rttTimer);
       socket.off("sync:tick", onSyncTick);
     };
   }, [active]);
+
+  // 1-tap auto-calibration: user taps on an audible kick drum, locks offset to nearest real beat!
+  const tapSyncToBeat = useCallback((): number | null => {
+    const map = beatMapRef.current;
+    const curSec = pllSecRef.current;
+    if (!map || curSec < 0) return null;
+    const deltaMs = findNearestBeatDeltaMs(map, curSec);
+    if (deltaMs === null) return null;
+    setSyncOffsetMs((prev) => prev + deltaMs);
+    return deltaMs;
+  }, [setSyncOffsetMs]);
 
   const configRef = useRef({
     active,
@@ -236,12 +268,14 @@ export function useAudioReactor({
     if (
       typeof positionMs === "number" &&
       typeof receivedAt === "number" &&
-      receivedAt >= liveTickRef.current.receivedAt
+      receivedAt >= liveTickRef.current.receivedAtWall
     ) {
+      const ageMs = Math.max(0, Date.now() - receivedAt);
       liveTickRef.current = {
         trackId: trackId || "",
         positionMs,
-        receivedAt,
+        receivedAtPerf: performance.now() - ageMs,
+        receivedAtWall: receivedAt,
         speed: playbackSpeed,
         voicePingMs,
       };
@@ -544,27 +578,29 @@ export function useAudioReactor({
 
         const tick = liveTickRef.current;
         const hasValidSnap =
-          tick.receivedAt > 0 && (!curTrackId || tick.trackId === curTrackId);
+          tick.receivedAtWall > 0 && (!curTrackId || tick.trackId === curTrackId);
 
         const speed = hasValidSnap ? tick.speed || 1.0 : fallbackSpeed;
         const vPingMs = hasValidSnap ? tick.voicePingMs || 0 : 0;
+        const halfRttMs = rttMsRef.current * 0.5;
 
-        // Exact Lavalink position right now from live sync:tick
+        // Monotonic sub-millisecond Lavalink position right now (compensating half WebSocket RTT)
         const lavalinkNowSec = hasValidSnap
           ? (tick.positionMs +
-              Math.max(0, Date.now() - tick.receivedAt) * speed) *
+              Math.max(0, now - tick.receivedAtPerf) * speed +
+              halfRttMs) *
             0.001
           : trackPos;
 
-        // Exact moment user HEARS in Discord (Lavalink buffer + Discord UDP ping + client decode)
+        // Exact moment user HEARS in Discord (client Opus pipeline + half Discord UDP ping)
         const discordLagSec =
-          (BASE_DISCORD_PIPELINE_MS + vPingMs) * 0.001;
+          (BASE_DISCORD_PIPELINE_MS + vPingMs * 0.5) * 0.001;
         const targetSec = Math.max(
           0,
           lavalinkNowSec - discordLagSec + userOffsetMs * 0.001
         );
 
-        // Smooth PLL clock: snap on track switch or seek (>0.4s), gently slew on small drift
+        // Smooth PLL clock: snap on track switch or seek (>0.35s), gently slew on small drift
         if (pllTrackId !== curTrackId || pllSec < 0) {
           pllTrackId = curTrackId;
           pllSec = targetSec;
@@ -572,13 +608,14 @@ export function useAudioReactor({
         } else {
           pllSec += dt * speed;
           const drift = targetSec - pllSec;
-          if (Math.abs(drift) > 0.42) {
+          if (Math.abs(drift) > 0.35) {
             pllSec = targetSec;
             lastMapFrameIdx = Math.floor(pllSec / beatMap.hopSec) - 1;
-          } else if (Math.abs(drift) > 0.025) {
-            pllSec += drift * Math.min(1, dt * 4.5);
+          } else if (Math.abs(drift) > 0.015) {
+            pllSec += drift * Math.min(1, dt * 6.0);
           }
         }
+        pllSecRef.current = pllSec;
 
         const exactFrame = pllSec / beatMap.hopSec;
         const f0 = Math.min(
@@ -815,6 +852,7 @@ export function useAudioReactor({
     setSyncOffsetMs,
     clearError: useCallback(() => setStatusError(null), []),
     retryAutoAnalyze,
+    tapSyncToBeat,
     startMicAudio,
     stopMicAudio,
   };

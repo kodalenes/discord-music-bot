@@ -144,11 +144,14 @@ function analyzeAudioBuffer(videoId: string, audioBuf: AudioBuffer): TrackBeatMa
   const mag = new Float32Array(HALF_N);
   const prevMag = new Float32Array(HALF_N);
 
+  const halfWindowSamples = (FFT_N * decim) >> 1;
+
   for (let f = 0; f < frameCount; f++) {
-    const baseSample = f * hopSamples;
+    // Center the FFT window on f * hopSamples to eliminate +21ms half-window timing skew
+    const startSample = f * hopSamples - halfWindowSamples;
     for (let i = 0; i < FFT_N; i++) {
-      const sIdx = baseSample + i * decim;
-      if (sIdx < totalSamples) {
+      const sIdx = startSample + i * decim;
+      if (sIdx >= 0 && sIdx < totalSamples) {
         const sample = ch1 ? (ch0[sIdx] + ch1[sIdx]) * 0.5 : ch0[sIdx];
         re[i] = sample * HANN[i];
       } else {
@@ -339,6 +342,38 @@ function analyzeAudioBuffer(videoId: string, audioBuf: AudioBuffer): TrackBeatMa
 
 export function getCachedBeatMap(videoId: string): TrackBeatMap | null {
   return beatMapCache.get(videoId) ?? null;
+}
+
+/**
+ * Given the current playback position when the user taps on an audible kick drum,
+ * finds the nearest peak-picked beat within ±400ms and returns the delta in ms
+ * needed to align visuals dead-on with the user's ears.
+ */
+export function findNearestBeatDeltaMs(
+  map: TrackBeatMap,
+  currentSec: number
+): number | null {
+  const centerIdx = Math.round(currentSec / map.hopSec);
+  const searchRadius = Math.round(0.4 / map.hopSec); // ±400ms
+  let bestDeltaFrames: number | null = null;
+  let bestScore = -1;
+
+  for (let d = -searchRadius; d <= searchRadius; d++) {
+    const idx = centerIdx + d;
+    if (idx < 0 || idx >= map.frameCount) continue;
+    const hit = map.beatHit[idx];
+    if (hit <= 0) continue;
+    // Prefer closest strong beat
+    const distPenalty = 1 - Math.abs(d) / (searchRadius + 1);
+    const score = hit * 0.55 + distPenalty * 0.45;
+    if (score > bestScore) {
+      bestScore = score;
+      bestDeltaFrames = d;
+    }
+  }
+
+  if (bestDeltaFrames === null) return null;
+  return Math.round(bestDeltaFrames * map.hopSec * 1000);
 }
 
 async function fetchAndDecode(

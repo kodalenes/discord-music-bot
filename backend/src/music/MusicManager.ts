@@ -518,6 +518,7 @@ export class MusicManager {
         this.onStatsChange?.(updatedStats);
       }
       this.emitState();
+      this.emitSyncTick();
     });
 
     player.on("update", (data) => {
@@ -526,13 +527,20 @@ export class MusicManager {
       }
       if (!this.currentTrack) return;
       if (typeof data.state?.position === "number" && Number.isFinite(data.state.position)) {
+        const now = Date.now();
         const pos = Math.max(0, data.state.position);
         const maxMs =
           this.currentTrack.duration > 0
             ? this.currentTrack.duration * 1000
             : Number.POSITIVE_INFINITY;
         this.lastLavalinkPositionMs = Math.min(pos, maxMs);
-        this.lastLavalinkUpdateAt = Date.now();
+        // Use Lavalink's exact sample timestamp when clocks match within ±2s
+        const stateTime =
+          typeof data.state.time === "number" &&
+          Math.abs(now - data.state.time) < 2000
+            ? data.state.time
+            : now;
+        this.lastLavalinkUpdateAt = stateTime;
         if (this.paused) {
           this.pausedPositionMs = this.lastLavalinkPositionMs;
         }

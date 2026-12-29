@@ -190,6 +190,7 @@ export function FullPlayer({
     setSyncOffsetMs,
     clearError: clearAudioError,
     retryAutoAnalyze,
+    tapSyncToBeat,
     startMicAudio,
     stopMicAudio,
   } = useAudioReactor({
@@ -699,6 +700,17 @@ export function FullPlayer({
                         +25ms
                       </button>
                     </div>
+                    {audioSourceMode === "auto" && (
+                      <button
+                        onClick={() => {
+                          tapSyncToBeat();
+                        }}
+                        className="w-full py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 text-[11px] font-semibold cursor-pointer transition-colors"
+                        title="Duyduğun bas vuruşunda tıkla, en yakın gerçek vuruşa otomatik kilitlensin"
+                      >
+                        Vuruşa Bas (Otomatik Hizala)
+                      </button>
+                    )}
                     {typeof voicePingMs === "number" && voicePingMs > 0 && (
                       <div className="flex items-center justify-between text-[10px] text-neutral-400 font-mono pt-0.5">
                         <span>Discord Ses Ping</span>
