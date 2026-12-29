@@ -32,6 +32,11 @@ import {
   SlidersHorizontal,
   Sparkles,
   Captions,
+  Activity,
+  Mic,
+  MonitorSpeaker,
+  Flame,
+  X,
 } from "lucide-react";
 import type {
   AudioFilterPreset,
@@ -47,6 +52,11 @@ import { useTrackMenu } from "./TrackContextMenu";
 import { useActionFeedback } from "./ActionFeedback";
 import { VisualizerCanvas } from "./VisualizerCanvas";
 import { CinemaLyricsStage } from "./CinemaLyricsStage";
+import {
+  useAudioReactor,
+  type AudioReactorFrame,
+  type ReactorIntensity,
+} from "../hooks/useAudioReactor";
 
 type RightTab = "queue" | "lyrics" | "playlists";
 type StageMode = "stage" | "cinema" | "vj";
@@ -143,10 +153,129 @@ export function FullPlayer({
   const [rightTab, setRightTab] = useState<RightTab>("queue");
   const [stageMode, setStageMode] = useState<StageMode>("stage");
   const [vjBgEnabled, setVjBgEnabled] = useState(true);
+  const [reactorIntensity, setReactorIntensity] =
+    useState<ReactorIntensity>("extreme");
+  const [showAudioMenu, setShowAudioMenu] = useState(false);
   const [isSeeking, setIsSeeking] = useState(false);
   const [localSeekPos, setLocalSeekPos] = useState(0);
   const [previousVolume, setPreviousVolume] = useState(volume || 80);
   const [tilt, setTilt] = useState({ x: 0, y: 0, hovered: false });
+
+  // Zero-rerender GPU DOM refs driven directly by the audio reactor loop
+  const stageShakeRef = useRef<HTMLDivElement | null>(null);
+  const coverPulseRef = useRef<HTMLDivElement | null>(null);
+  const haloRef = useRef<HTMLDivElement | null>(null);
+  const chromaLeftRef = useRef<HTMLImageElement | null>(null);
+  const chromaRightRef = useRef<HTMLImageElement | null>(null);
+  const spectrumBarRefs = useRef<(HTMLSpanElement | null)[]>([]);
+
+  const {
+    subscribe: subscribeAudioFrame,
+    sourceMode: audioSourceMode,
+    statusError: audioStatusError,
+    clearError: clearAudioError,
+    startSystemAudio,
+    startMicAudio,
+    stopLiveAudio,
+  } = useAudioReactor({
+    active: isOpen,
+    isPlaying,
+    audioFilter,
+    intensity: reactorIntensity,
+  });
+
+  // Direct DOM reactive updates (60fps GPU-composited transforms, 0 React re-renders)
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const onFrame = (frame: AudioReactorFrame) => {
+      const mult =
+        reactorIntensity === "chaos"
+          ? 1.45
+          : reactorIntensity === "extreme"
+            ? 1.0
+            : 0.55;
+
+      // 1. Bass Screen Shake on the whole stage
+      if (stageShakeRef.current) {
+        if (
+          frame.shakeX !== 0 ||
+          frame.shakeY !== 0 ||
+          frame.shakeRot !== 0
+        ) {
+          stageShakeRef.current.style.transform = `translate3d(${frame.shakeX.toFixed(2)}px, ${frame.shakeY.toFixed(2)}px, 0) rotate(${frame.shakeRot.toFixed(3)}deg)`;
+        } else if (stageShakeRef.current.style.transform !== "") {
+          stageShakeRef.current.style.transform = "";
+        }
+      }
+
+      // 2. Exaggerated Cover Art Bass Kick Zoom
+      if (coverPulseRef.current) {
+        const scale =
+          1 +
+          (frame.bass * 0.065 + frame.beat * 0.085 + frame.drop * 0.075) * mult;
+        coverPulseRef.current.style.transform = `scale3d(${scale.toFixed(4)}, ${scale.toFixed(4)}, 1)`;
+      }
+
+      // 3. Dynamic Neon Bloom Halo behind cover
+      if (haloRef.current) {
+        const haloScale =
+          0.95 + (frame.bass * 0.35 + frame.beat * 0.28 + frame.drop * 0.25) * mult;
+        const haloOpacity = Math.min(
+          1,
+          (isPlaying || frame.isLive ? 0.5 : 0.25) +
+            (frame.bass * 0.35 + frame.beat * 0.25) * mult
+        );
+        haloRef.current.style.transform = `scale3d(${haloScale.toFixed(3)}, ${haloScale.toFixed(3)}, 1)`;
+        haloRef.current.style.opacity = haloOpacity.toFixed(3);
+      }
+
+      // 4. RGB Chromatic Aberration Glitch Split on heavy kicks/drops
+      const chromaShift = frame.chroma * 14 * mult;
+      const chromaOpacity = Math.min(0.75, frame.chroma * 0.65 * mult);
+      if (chromaLeftRef.current) {
+        if (chromaOpacity > 0.02) {
+          chromaLeftRef.current.style.opacity = chromaOpacity.toFixed(3);
+          chromaLeftRef.current.style.transform = `translate3d(${(-chromaShift).toFixed(2)}px, 0, 0) scale(1.03)`;
+        } else if (chromaLeftRef.current.style.opacity !== "0") {
+          chromaLeftRef.current.style.opacity = "0";
+        }
+      }
+      if (chromaRightRef.current) {
+        if (chromaOpacity > 0.02) {
+          chromaRightRef.current.style.opacity = chromaOpacity.toFixed(3);
+          chromaRightRef.current.style.transform = `translate3d(${chromaShift.toFixed(2)}px, 0, 0) scale(1.03)`;
+        } else if (chromaRightRef.current.style.opacity !== "0") {
+          chromaRightRef.current.style.opacity = "0";
+        }
+      }
+
+      // 5. Real-time 26-band Spectrum Bars (GPU scaleY only)
+      const bars = spectrumBarRefs.current;
+      for (let i = 0; i < bars.length; i++) {
+        const el = bars[i];
+        if (!el) continue;
+        const val = frame.bars[i] ?? 0;
+        const sy = Math.max(0.08, Math.min(1, 0.1 + val * (0.95 + frame.beat * 0.25)));
+        el.style.transform = `scaleY(${sy.toFixed(3)})`;
+      }
+    };
+
+    return subscribeAudioFrame(onFrame);
+  }, [isOpen, isPlaying, reactorIntensity, subscribeAudioFrame]);
+
+  const cycleReactorIntensity = () => {
+    setReactorIntensity((prev) =>
+      prev === "normal" ? "extreme" : prev === "extreme" ? "chaos" : "normal"
+    );
+  };
+
+  const intensityLabel =
+    reactorIntensity === "chaos"
+      ? "Kaos"
+      : reactorIntensity === "extreme"
+        ? "Abartı"
+        : "Normal";
 
   const [lyricsData, setLyricsData] = useState<LyricsResult | null>(null);
   const [isLoadingLyrics, setIsLoadingLyrics] = useState(false);
@@ -393,13 +522,15 @@ export function FullPlayer({
         />
         <div className="absolute inset-0 studio-grain opacity-40" />
 
-        {/* Audio-Reactive VJ Particle & Grid Canvas */}
-        {(vjBgEnabled || stageMode === "vj") && (
+        {/* Audio-Reactive VJ Particle, Laser & Shockwave Canvas (only mounted when open!) */}
+        {isOpen && (vjBgEnabled || stageMode === "vj") && (
           <VisualizerCanvas
             palette={palette}
             isPlaying={isPlaying}
             audioFilter={audioFilter}
-            intensity={stageMode === "vj" ? "full" : "subtle"}
+            stageMode={stageMode}
+            reactorIntensity={reactorIntensity}
+            subscribe={subscribeAudioFrame}
           />
         )}
       </div>
@@ -456,7 +587,110 @@ export function FullPlayer({
           </button>
         </div>
 
-        <div className="flex items-center justify-end gap-2 shrink-0">
+        <div className="flex items-center justify-end gap-1.5 sm:gap-2 shrink-0 relative">
+          {/* Live Audio Source Picker (System/Discord or Mic) */}
+          <div className="relative">
+            <button
+              onClick={() => setShowAudioMenu((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-semibold border cursor-pointer btn-tactile ${
+                audioSourceMode !== "sim"
+                  ? "bg-emerald-500/20 border-emerald-400/45 text-emerald-300 shadow-[0_0_16px_rgba(16,185,129,0.25)]"
+                  : "bg-white/[0.06] border-white/12 text-neutral-200 hover:bg-white/[0.14]"
+              }`}
+              title="Gerçek Discord/Sistem sesini veya mikrofonu bağla"
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  audioSourceMode !== "sim"
+                    ? "bg-emerald-400 animate-pulse"
+                    : "bg-amber-400/80"
+                }`}
+              />
+              <Activity className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">
+                {audioSourceMode === "system"
+                  ? "Canlı Sistem"
+                  : audioSourceMode === "mic"
+                    ? "Canlı Mik"
+                    : "Canlı Ses"}
+              </span>
+            </button>
+
+            {showAudioMenu && (
+              <div className="absolute right-0 mt-2 w-60 rounded-2xl bg-[#111117]/95 backdrop-blur-xl border border-white/12 shadow-2xl p-2 z-50 space-y-1">
+                <div className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                  Gerçek Bas & Ritim Kaynağı
+                </div>
+                <button
+                  onClick={() => {
+                    setShowAudioMenu(false);
+                    void startSystemAudio();
+                  }}
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-left transition-colors cursor-pointer ${
+                    audioSourceMode === "system"
+                      ? "bg-emerald-500/20 text-emerald-200"
+                      : "text-neutral-200 hover:bg-white/10"
+                  }`}
+                >
+                  <MonitorSpeaker className="w-4 h-4 shrink-0 text-emerald-400" />
+                  <div>
+                    <div>Sistem / Discord Sesi</div>
+                    <div className="text-[10px] text-neutral-400">
+                      Sıfır gecikme, tam bas senkronu
+                    </div>
+                  </div>
+                </button>
+                <button
+                  onClick={() => {
+                    setShowAudioMenu(false);
+                    void startMicAudio();
+                  }}
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-left transition-colors cursor-pointer ${
+                    audioSourceMode === "mic"
+                      ? "bg-emerald-500/20 text-emerald-200"
+                      : "text-neutral-200 hover:bg-white/10"
+                  }`}
+                >
+                  <Mic className="w-4 h-4 shrink-0 text-sky-400" />
+                  <div>
+                    <div>Mikrofon ile Dinle</div>
+                    <div className="text-[10px] text-neutral-400">
+                      Hoparlör veya telefon için
+                    </div>
+                  </div>
+                </button>
+                {audioSourceMode !== "sim" && (
+                  <button
+                    onClick={() => {
+                      setShowAudioMenu(false);
+                      stopLiveAudio();
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs font-medium text-rose-300 hover:bg-rose-500/15 transition-colors cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    <span>Canlı Sesi Kapat (Simülasyon)</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Reactor Intensity Cycler (Normal / Abartı / Kaos) */}
+          <button
+            onClick={cycleReactorIntensity}
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-semibold border cursor-pointer btn-tactile ${
+              reactorIntensity === "chaos"
+                ? "bg-rose-500/25 border-rose-400/50 text-rose-200 shadow-[0_0_16px_rgba(244,63,94,0.3)]"
+                : reactorIntensity === "extreme"
+                  ? "bg-amber-500/20 border-amber-400/45 text-amber-200"
+                  : "bg-white/[0.06] border-white/10 text-neutral-300 hover:text-white"
+            }`}
+            title="Görsel Tepki Yoğunluğu: Normal / Abartı / Kaos"
+          >
+            <Flame className="w-3.5 h-3.5" />
+            <span>{intensityLabel}</span>
+          </button>
+
           {stageMode !== "vj" && (
             <button
               onClick={() => setVjBgEnabled((prev) => !prev)}
@@ -496,6 +730,20 @@ export function FullPlayer({
           )}
         </div>
       </div>
+
+      {/* Non-intrusive Live Audio Hint Banner */}
+      {audioStatusError && (
+        <div className="relative z-20 mx-auto mt-2 px-3.5 py-1.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-100 text-xs flex items-center gap-2 backdrop-blur-md">
+          <span>{audioStatusError}</span>
+          <button
+            onClick={clearAudioError}
+            className="p-0.5 rounded-full hover:bg-white/15 cursor-pointer"
+            aria-label="Kapat"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Main Content */}
       {stageMode === "cinema" ? (
@@ -538,7 +786,10 @@ export function FullPlayer({
           onSeekToLine={(seconds) => onSeek(seconds)}
         />
       ) : (
-      <div className="relative z-10 flex-1 overflow-y-auto lg:overflow-hidden w-full max-w-7xl mx-auto px-4 sm:px-8 lg:px-10 py-6 flex flex-col lg:flex-row gap-8 lg:gap-12 items-center">
+      <div
+        ref={stageShakeRef}
+        className="relative z-10 flex-1 overflow-y-auto lg:overflow-hidden w-full max-w-7xl mx-auto px-4 sm:px-8 lg:px-10 py-6 flex flex-col lg:flex-row gap-8 lg:gap-12 items-center will-change-transform"
+      >
         {/* Left: Living Color-Reactive Cover Art Stage & Controls */}
         <div className="w-full lg:flex-1 flex flex-col items-center justify-center space-y-6">
           {/* Cover Art Pedestal */}
@@ -566,13 +817,13 @@ export function FullPlayer({
               </>
             )}
 
-            {/* Deep Color Bloom Halo */}
+            {/* Deep Color Bloom Halo (Bass-Reactive GPU Scale & Opacity) */}
             <div
-              className={`absolute w-72 h-72 sm:w-96 sm:h-96 rounded-full blur-[68px] transition-all duration-700 pointer-events-none ${
-                isPlaying ? "opacity-75 scale-105" : "opacity-35 scale-95"
-              }`}
+              ref={haloRef}
+              className="absolute w-72 h-72 sm:w-96 sm:h-96 rounded-full blur-[68px] pointer-events-none will-change-transform"
               style={{
-                background: `radial-gradient(circle at 35% 35%, ${rgbCss(palette.primary, 0.78)} 0%, ${rgbCss(palette.secondary, 0.55)} 50%, transparent 78%)`,
+                opacity: isPlaying ? 0.65 : 0.3,
+                background: `radial-gradient(circle at 35% 35%, ${rgbCss(palette.primary, 0.85)} 0%, ${rgbCss(palette.secondary, 0.6)} 50%, transparent 78%)`,
               }}
             />
 
@@ -624,7 +875,8 @@ export function FullPlayer({
               </div>
             </div>
 
-            {/* Interactive 3D Sleeve + Conic Chroma Frame */}
+            {/* Interactive 3D Sleeve + Bass Kick Pulse + Conic Chroma Frame */}
+            <div ref={coverPulseRef} className="relative z-10 will-change-transform">
             <div
               onMouseMove={handleCoverMove}
               onMouseLeave={handleCoverLeave}
@@ -636,15 +888,13 @@ export function FullPlayer({
                   tilt.hovered ? "scale(1.025)" : ""
                 }`,
               }}
-              className="relative z-10 transition-transform duration-300 ease-out"
+              className="relative transition-transform duration-300 ease-out"
             >
               {/* Rotating Conic Chroma Rim */}
               <div
-                className={`relative p-[2.5px] rounded-[1.85rem] overflow-hidden shadow-[0_28px_80px_rgba(0,0,0,0.85)] transition-all duration-700 ${
-                  isPlaying ? "animate-cover-breathe" : ""
-                }`}
+                className="relative p-[2.5px] rounded-[1.85rem] overflow-hidden shadow-[0_28px_80px_rgba(0,0,0,0.85)]"
                 style={{
-                  boxShadow: `0 28px 80px rgba(0,0,0,0.85), 0 0 ${isPlaying ? "55px" : "24px"} ${rgbCss(palette.primary, isPlaying ? 0.45 : 0.2)}`,
+                  boxShadow: `0 28px 80px rgba(0,0,0,0.85), 0 0 ${isPlaying ? "55px" : "24px"} ${rgbCss(palette.primary, isPlaying ? 0.5 : 0.2)}`,
                 }}
               >
                 <div
@@ -657,11 +907,30 @@ export function FullPlayer({
                 {/* Cover Image Frame */}
                 <div className="relative w-52 h-52 sm:w-72 sm:h-72 lg:w-[340px] lg:h-[340px] rounded-[1.7rem] overflow-hidden bg-[#0E0E12]">
                   {currentTrack?.thumbnail ? (
-                    <img
-                      src={currentTrack.thumbnail}
-                      alt={currentTrack.title}
-                      className="w-full h-full object-cover transition-transform duration-700"
-                    />
+                    <>
+                      <img
+                        src={currentTrack.thumbnail}
+                        alt={currentTrack.title}
+                        className="w-full h-full object-cover"
+                      />
+                      {/* RGB Chromatic Aberration Glitch Ghosts (GPU-only transform + opacity) */}
+                      <img
+                        ref={chromaLeftRef}
+                        src={currentTrack.thumbnail}
+                        alt=""
+                        aria-hidden="true"
+                        style={{ opacity: 0, filter: "hue-rotate(-45deg) saturate(2.4)" }}
+                        className="pointer-events-none absolute inset-0 w-full h-full object-cover mix-blend-screen will-change-transform"
+                      />
+                      <img
+                        ref={chromaRightRef}
+                        src={currentTrack.thumbnail}
+                        alt=""
+                        aria-hidden="true"
+                        style={{ opacity: 0, filter: "hue-rotate(155deg) saturate(2.4)" }}
+                        className="pointer-events-none absolute inset-0 w-full h-full object-cover mix-blend-screen will-change-transform"
+                      />
+                    </>
                   ) : (
                     <div className="w-full h-full flex items-center justify-center text-neutral-600">
                       <Disc3 className="w-20 h-20 opacity-40" />
@@ -685,23 +954,19 @@ export function FullPlayer({
                     />
                   )}
 
-                  {/* Living Color-Harmonized Spectrum Bars */}
+                  {/* Real-Time Frequency-Reactive Spectrum Bars (GPU scaleY) */}
                   {currentTrack && (
-                    <div className="absolute inset-x-4 bottom-3.5 h-8 flex items-end justify-between gap-[3px] pointer-events-none">
-                      {SPECTRUM_BARS.map((peak, idx) => (
+                    <div className="absolute inset-x-4 bottom-3.5 h-10 flex items-end justify-between gap-[3px] pointer-events-none">
+                      {SPECTRUM_BARS.map((_, idx) => (
                         <span
                           key={idx}
-                          className={`flex-1 rounded-full eq-bar transition-opacity duration-300 ${
-                            !isPlaying ? "paused-anim opacity-30" : "opacity-95"
-                          }`}
+                          ref={(el) => {
+                            spectrumBarRefs.current[idx] = el;
+                          }}
+                          className="flex-1 h-full rounded-full origin-bottom will-change-transform"
                           style={{
-                            height: `${Math.round(peak * 100)}%`,
-                            animationDuration: `${0.7 + ((idx * 17) % 9) * 0.08}s`,
-                            animationDelay: `${((idx * 29) % 11) * -0.09}s`,
+                            transform: "scaleY(0.1)",
                             background: `linear-gradient(to top, ${primary}, ${highlight})`,
-                            boxShadow: isPlaying
-                              ? `0 0 8px ${rgbCss(palette.highlight, 0.45)}`
-                              : "none",
                           }}
                         />
                       ))}
@@ -709,6 +974,7 @@ export function FullPlayer({
                   )}
                 </div>
               </div>
+            </div>
             </div>
           </div>
 
