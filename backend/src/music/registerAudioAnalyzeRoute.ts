@@ -81,13 +81,14 @@ async function resolveAudioStreamUrl(
       .filter((f) => f.mimeType?.startsWith("audio/") && Boolean(f.url))
       .sort((a, b) => (a.bitrate ?? 999_999) - (b.bitrate ?? 999_999));
 
-    // itag 140 = AAC-LC (128kbps, universally decoded), itag 139 = HE-AAC (48kbps, ultra-fast)
+    // Default to itag 140 (AAC-LC 128kbps) — the EXACT same stream Lavalink plays,
+    // eliminating HE-AAC (itag 139) priming-delay offset (~45-95ms) for tight sync!
     const best = preferLc
       ? formats.find((f) => f.itag === 140) ??
         formats.find((f) => f.mimeType?.startsWith("audio/mp4")) ??
         formats[0]
-      : formats.find((f) => f.itag === 139) ??
-        formats.find((f) => f.itag === 140) ??
+      : formats.find((f) => f.itag === 140) ??
+        formats.find((f) => f.itag === 139) ??
         formats.find((f) => f.mimeType?.startsWith("audio/mp4")) ??
         formats[0];
 

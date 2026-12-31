@@ -40,7 +40,7 @@ lavalink:
     frameBufferDurationMs: 1200
     opusEncodingQuality: 10
     resamplingQuality: HIGH
-    playerUpdateInterval: 5
+    playerUpdateInterval: 1
     youtubeSearchEnabled: true
     soundcloudSearchEnabled: true
   plugins:

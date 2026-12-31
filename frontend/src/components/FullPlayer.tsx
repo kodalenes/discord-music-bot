@@ -165,6 +165,7 @@ export function FullPlayer({
     useState<ReactorIntensity>("extreme");
   const [scenePreset, setScenePreset] = useState<VisualScenePreset>("auto");
   const [showAudioMenu, setShowAudioMenu] = useState(false);
+  const [tapFeedback, setTapFeedback] = useState<string | null>(null);
   const [isSeeking, setIsSeeking] = useState(false);
   const [localSeekPos, setLocalSeekPos] = useState(0);
   const [previousVolume, setPreviousVolume] = useState(volume || 80);
@@ -703,12 +704,22 @@ export function FullPlayer({
                     {audioSourceMode === "auto" && (
                       <button
                         onClick={() => {
-                          tapSyncToBeat();
+                          const delta = tapSyncToBeat();
+                          if (delta !== null) {
+                            setTapFeedback(
+                              delta === 0
+                                ? "Tam kilitli!"
+                                : `Hizalandı (${delta > 0 ? `+${delta}` : delta}ms)`
+                            );
+                          } else {
+                            setTapFeedback("Yakın vuruş bulunamadı");
+                          }
+                          window.setTimeout(() => setTapFeedback(null), 1800);
                         }}
                         className="w-full py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 text-[11px] font-semibold cursor-pointer transition-colors"
                         title="Duyduğun bas vuruşunda tıkla, en yakın gerçek vuruşa otomatik kilitlensin"
                       >
-                        Vuruşa Bas (Otomatik Hizala)
+                        {tapFeedback || "Vuruşa Bas (Otomatik Hizala)"}
                       </button>
                     )}
                     {typeof voicePingMs === "number" && voicePingMs > 0 && (

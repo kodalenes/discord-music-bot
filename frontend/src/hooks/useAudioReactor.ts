@@ -56,9 +56,9 @@ export interface AudioReactorFrame {
 const BAR_COUNT = 26;
 const FFT_SIZE = 1024;
 const PHASE_LOOKUP: MusicalPhase[] = ["ambient", "groove", "buildup", "drop"];
-// Lavalink reports position of the frame leaving into Discord UDP:
-// Discord server + client Opus jitter buffer & audio output (~105ms) + half voicePingMs
-const BASE_DISCORD_PIPELINE_MS = 105;
+// With itag 140 matching Lavalink + 1s playerUpdateInterval + half-RTT compensation:
+// Discord client Opus jitter buffer & audio output (~85ms) + half voicePingMs
+const BASE_DISCORD_PIPELINE_MS = 85;
 const SYNC_OFFSET_STORAGE_KEY = "muzik_reactor_sync_offset_ms";
 
 export function createEmptyReactorFrame(): AudioReactorFrame {
@@ -190,9 +190,9 @@ export function useAudioReactor({
     voicePingMs,
   });
 
+  // Keep sync:tick + RTT listener always warm (0 React re-renders!) so opening FullPlayer
+  // mid-song has a <1s-fresh Lavalink timestamp immediately with zero stale drift.
   useEffect(() => {
-    if (!active) return;
-
     const measureRtt = () => {
       if (!socket.connected) return;
       const t0 = performance.now();
@@ -221,7 +221,7 @@ export function useAudioReactor({
       window.clearInterval(rttTimer);
       socket.off("sync:tick", onSyncTick);
     };
-  }, [active]);
+  }, []);
 
   // 1-tap auto-calibration: user taps on an audible kick drum, locks offset to nearest real beat!
   const tapSyncToBeat = useCallback((): number | null => {
@@ -466,6 +466,7 @@ export function useAudioReactor({
     // Smooth PLL playback clock for zero-jitter BeatMap frame lookup
     let pllSec = -1;
     let pllTrackId = "";
+    let pllLastOffsetMs = configRef.current.syncOffsetMs;
     let lastMapFrameIdx = -1;
 
     // Pre-computed logarithmic bin ranges for optional mic 512-bin FFT
@@ -600,19 +601,21 @@ export function useAudioReactor({
           lavalinkNowSec - discordLagSec + userOffsetMs * 0.001
         );
 
-        // Smooth PLL clock: snap on track switch or seek (>0.35s), gently slew on small drift
-        if (pllTrackId !== curTrackId || pllSec < 0) {
+        // Smooth PLL clock: snap on track switch, offset change, or seek (>0.3s); gently slew small drift
+        const offsetChanged = userOffsetMs !== pllLastOffsetMs;
+        if (pllTrackId !== curTrackId || pllSec < 0 || offsetChanged) {
           pllTrackId = curTrackId;
+          pllLastOffsetMs = userOffsetMs;
           pllSec = targetSec;
           lastMapFrameIdx = Math.floor(pllSec / beatMap.hopSec) - 1;
         } else {
           pllSec += dt * speed;
           const drift = targetSec - pllSec;
-          if (Math.abs(drift) > 0.35) {
+          if (Math.abs(drift) > 0.3) {
             pllSec = targetSec;
             lastMapFrameIdx = Math.floor(pllSec / beatMap.hopSec) - 1;
-          } else if (Math.abs(drift) > 0.015) {
-            pllSec += drift * Math.min(1, dt * 6.0);
+          } else if (Math.abs(drift) > 0.012) {
+            pllSec += drift * Math.min(1, dt * 7.5);
           }
         }
         pllSecRef.current = pllSec;
