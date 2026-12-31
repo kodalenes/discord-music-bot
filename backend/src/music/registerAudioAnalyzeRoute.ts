@@ -1,8 +1,9 @@
 import type { Express, Request, Response } from "express";
-import { ClientType, Innertube } from "youtubei.js";
 
 const VIDEO_ID_REGEX = /^[a-zA-Z0-9_-]{11}$/;
 const MAX_AUDIO_BYTES = 14 * 1024 * 1024; // 14 MB
+const IOS_CLIENT_VERSION = "21.32.4";
+const IOS_USER_AGENT = `com.google.ios.youtube/${IOS_CLIENT_VERSION} (iPhone16,2; U; CPU iOS 18_5 like Mac OS X;)`;
 
 interface CachedAudioUrl {
   url: string;
@@ -11,43 +12,21 @@ interface CachedAudioUrl {
   expiresAt: number;
 }
 
-const urlCache = new Map<string, CachedAudioUrl>();
-const clientPromises = new Map<string, Promise<Innertube>>();
-
-const CLIENT_FALLBACK_ORDER: ("VISIONOS" | "ANDROID_VR" | "IOS")[] = [
-  "VISIONOS",
-  "ANDROID_VR",
-  "IOS",
-];
-
-function getAudioClient(
-  name: "VISIONOS" | "ANDROID_VR" | "IOS"
-): Promise<Innertube> {
-  const existing = clientPromises.get(name);
-  if (existing) return existing;
-
-  const promise = Innertube.create({
-    client_type: ClientType[name],
-    retrieve_player: false,
-  }).catch((err) => {
-    clientPromises.delete(name);
-    throw err;
-  });
-
-  clientPromises.set(name, promise);
-  return promise;
+interface RawAdaptiveFormat {
+  itag?: number;
+  url?: string;
+  mimeType?: string;
+  bitrate?: number;
+  contentLength?: string;
 }
+
+const urlCache = new Map<string, CachedAudioUrl>();
 
 async function resolveAudioStreamUrl(
   videoId: string,
   preferLc: boolean,
   skipCache = false
-): Promise<{
-  url: string;
-  mimeType: string;
-  contentLength: number;
-  client: string;
-} | null> {
+): Promise<{ url: string; mimeType: string; contentLength: number } | null> {
   const cacheKey = `${videoId}:${preferLc ? "lc" : "fast"}`;
   if (!skipCache) {
     const cached = urlCache.get(cacheKey);
@@ -56,56 +35,91 @@ async function resolveAudioStreamUrl(
         url: cached.url,
         mimeType: cached.mimeType,
         contentLength: cached.contentLength,
-        client: "cache",
       };
     }
   }
 
-  for (const clientName of CLIENT_FALLBACK_ORDER) {
-    try {
-      const yt = await getAudioClient(clientName);
-      const info = await yt.getBasicInfo(videoId);
-      const formats = info.streaming_data?.adaptive_formats ?? [];
-      const audioFormats = formats
-        .filter((f) => f.mime_type?.startsWith("audio/") && Boolean(f.url))
-        .sort((a, b) => (a.bitrate ?? 999_999) - (b.bitrate ?? 999_999));
-
-      const best = preferLc
-        ? audioFormats.find((f) => f.mime_type?.includes("mp4a.40.2")) ??
-          audioFormats.find((f) => f.mime_type?.startsWith("audio/mp4")) ??
-          audioFormats[0]
-        : audioFormats.find((f) => f.mime_type?.startsWith("audio/mp4")) ??
-          audioFormats[0];
-
-      if (best?.url) {
-        const mimeType = best.mime_type?.split(";")[0]?.trim() || "audio/mp4";
-        const contentLength = Math.min(
-          MAX_AUDIO_BYTES,
-          Number(best.content_length) || 0
-        );
-        urlCache.set(cacheKey, {
-          url: best.url,
-          mimeType,
-          contentLength,
-          expiresAt: Date.now() + 20 * 60 * 1000,
-        });
-        if (urlCache.size > 60) {
-          const oldest = urlCache.keys().next().value;
-          if (oldest) urlCache.delete(oldest);
-        }
-        return {
-          url: best.url,
-          mimeType,
-          contentLength,
-          client: clientName,
-        };
+  try {
+    const playerRes = await fetch(
+      "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": IOS_USER_AGENT,
+          "X-Goog-Api-Format-Version": "2",
+        },
+        body: JSON.stringify({
+          context: {
+            thirdParty: { embedUrl: "https://google.com" },
+            client: {
+              clientName: "IOS",
+              clientScreen: "EMBED",
+              clientVersion: IOS_CLIENT_VERSION,
+            },
+            user: { lockedSafetyMode: false },
+          },
+          racyCheckOk: true,
+          contentCheckOk: true,
+          videoId,
+          params: "2AMB",
+        }),
       }
-    } catch (err) {
+    );
+
+    if (!playerRes.ok) {
       console.warn(
-        `[AudioAnalyze] ${clientName} lookup failed for ${videoId}:`,
-        err instanceof Error ? err.message : err
+        `[AudioAnalyze] Player API status ${playerRes.status} for ${videoId}`
       );
+      return null;
     }
+
+    const data = (await playerRes.json()) as {
+      streamingData?: { adaptiveFormats?: RawAdaptiveFormat[] };
+    };
+    const formats = (data.streamingData?.adaptiveFormats ?? [])
+      .filter((f) => f.mimeType?.startsWith("audio/") && Boolean(f.url))
+      .sort((a, b) => (a.bitrate ?? 999_999) - (b.bitrate ?? 999_999));
+
+    // itag 140 = AAC-LC (128kbps, universally decoded), itag 139 = HE-AAC (48kbps, ultra-fast)
+    const best = preferLc
+      ? formats.find((f) => f.itag === 140) ??
+        formats.find((f) => f.mimeType?.startsWith("audio/mp4")) ??
+        formats[0]
+      : formats.find((f) => f.itag === 139) ??
+        formats.find((f) => f.itag === 140) ??
+        formats.find((f) => f.mimeType?.startsWith("audio/mp4")) ??
+        formats[0];
+
+    if (best?.url) {
+      const mimeType = best.mimeType?.split(";")[0]?.trim() || "audio/mp4";
+      const contentLength = Math.min(
+        MAX_AUDIO_BYTES,
+        Number(best.contentLength) || 0
+      );
+      const downloadUrl =
+        contentLength > 0
+          ? `${best.url}&range=0-${contentLength}`
+          : best.url;
+
+      urlCache.set(cacheKey, {
+        url: downloadUrl,
+        mimeType,
+        contentLength,
+        expiresAt: Date.now() + 20 * 60 * 1000,
+      });
+      if (urlCache.size > 60) {
+        const oldest = urlCache.keys().next().value;
+        if (oldest) urlCache.delete(oldest);
+      }
+
+      return { url: downloadUrl, mimeType, contentLength };
+    }
+  } catch (err) {
+    console.warn(
+      `[AudioAnalyze] Resolve failed for ${videoId}:`,
+      err instanceof Error ? err.message : err
+    );
   }
 
   return null;
@@ -153,12 +167,11 @@ export function registerAudioAnalyzeRoute(
         return;
       }
 
-      // Single clean GET (no mismatched User-Agent, no multi-Range throttling 403s)
       let upstream = await fetch(resolved.url, {
         signal: abortController.signal,
+        headers: { "User-Agent": IOS_USER_AGENT },
       });
 
-      // If cached URL expired or returned 403, refresh once cleanly
       if (!upstream.ok && upstream.status !== 206) {
         urlCache.delete(cacheKey);
         resolved = await resolveAudioStreamUrl(videoId, preferLc, true);
@@ -168,6 +181,7 @@ export function registerAudioAnalyzeRoute(
         }
         upstream = await fetch(resolved.url, {
           signal: abortController.signal,
+          headers: { "User-Agent": IOS_USER_AGENT },
         });
       }
 
@@ -182,7 +196,7 @@ export function registerAudioAnalyzeRoute(
         (resolved.contentLength > 0 ? String(resolved.contentLength) : "");
 
       console.log(
-        `[AudioAnalyze] Streaming ${videoId} (${resolved.client}, ${resolved.mimeType}, ${preferLc ? "lc" : "fast"}, ${contentLen || "?"}B)`
+        `[AudioAnalyze] Streaming ${videoId} (IOS_EMBED, ${resolved.mimeType}, ${preferLc ? "lc" : "fast"}, ${contentLen || "?"}B)`
       );
 
       res.setHeader("Content-Type", resolved.mimeType);
