@@ -167,6 +167,8 @@ export interface DjLiveState {
   nextBpm: number | null;
   nextKey: string | null;
   nextTitle: string | null;
+  nextArtist: string | null;
+  nextThumbnail: string | null;
   tempoMatched: boolean;
   bassSwapped: boolean;
 }

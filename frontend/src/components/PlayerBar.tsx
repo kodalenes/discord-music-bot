@@ -68,6 +68,8 @@ export function PlayerBar({
     loopMode,
     autoplay,
     audioFilter,
+    djMixEnabled,
+    djState,
     history,
     queue,
   } = playerState;
@@ -123,6 +125,34 @@ export function PlayerBar({
             background: `linear-gradient(90deg, ${rgbCss(palette.primary, 0.25)} 0%, transparent 45%, ${rgbCss(palette.secondary, 0.14)} 100%)`,
           }}
         />
+      )}
+
+      {/* Live DJ Mix Transition Ribbon on Minimized PlayerBar */}
+      {djMixEnabled && djState?.phase === "mixing" && (
+        <div className="relative z-20 bg-gradient-to-r from-fuchsia-950/90 via-[#160B24]/95 to-emerald-950/90 border-b border-fuchsia-400/25 px-3 sm:px-6 py-1 flex items-center justify-between gap-3 text-[11px]">
+          <div className="flex items-center gap-2 min-w-0">
+            <Disc3 className="w-3.5 h-3.5 text-fuchsia-300 animate-spin shrink-0" />
+            <span className="font-bold text-fuchsia-200 shrink-0">
+              {djState.bassSwapped ? "BASS SWAP" : "DJ MIX"}
+            </span>
+            <span className="text-neutral-300 truncate">
+              → <strong className="text-white">{djState.nextTitle}</strong>
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {djState.activeBpm && djState.nextBpm && (
+              <span className="hidden sm:inline font-mono text-[10px] text-emerald-300">
+                {Math.round(djState.activeBpm)} → {Math.round(djState.nextBpm)} BPM
+              </span>
+            )}
+            <div className="w-20 sm:w-28 h-1.5 rounded-full bg-white/15 overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-fuchsia-400 to-emerald-400 transition-all duration-150"
+                style={{ width: `${Math.round(djState.progress * 100)}%` }}
+              />
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Seekable Progress Bar along top edge (larger touch target on mobile) */}

@@ -555,6 +555,12 @@ export function FullPlayer({
             stageMode={stageMode}
             reactorIntensity={reactorIntensity}
             scenePreset={scenePreset}
+            djMixProgress={
+              djMixEnabled && djState?.phase === "mixing" ? djState.progress : 0
+            }
+            djBassSwapped={
+              Boolean(djMixEnabled && djState?.phase === "mixing" && djState.bassSwapped)
+            }
             subscribe={subscribeAudioFrame}
           />
         )}
@@ -952,34 +958,168 @@ export function FullPlayer({
         </div>
       </div>
 
-      {/* Live Auto-DJ Transition HUD */}
+      {/* Live Auto-DJ Dual-Deck Crossfader Console */}
       {djMixEnabled && djState && djState.phase !== "idle" && (
-        <div className="relative z-20 mx-auto mt-2 px-3.5 py-1.5 rounded-full bg-fuchsia-950/75 border border-fuchsia-400/40 text-fuchsia-100 text-xs flex items-center gap-2.5 shadow-lg max-w-[92vw]">
-          <Disc3 className="w-3.5 h-3.5 text-fuchsia-300 animate-spin shrink-0" />
+        <div className="relative z-20 w-full max-w-3xl mx-auto px-3 sm:px-6 mt-2">
           {djState.phase === "mixing" ? (
-            <>
-              <span className="font-semibold shrink-0">
-                DJ MIX{djState.bassSwapped ? " · BASS SWAP" : ""}
-              </span>
-              {djState.activeBpm && djState.nextBpm && (
-                <span className="font-mono text-[11px] text-fuchsia-200/90 shrink-0">
-                  {Math.round(djState.activeBpm)} → {Math.round(djState.nextBpm)} BPM
-                  {djState.tempoMatched ? " (Eşitlendi)" : ""}
-                </span>
-              )}
-              <div className="w-20 h-1.5 rounded-full bg-white/15 overflow-hidden shrink-0">
-                <div
-                  className="h-full bg-gradient-to-r from-fuchsia-400 to-emerald-300 transition-all duration-150"
-                  style={{ width: `${Math.round(djState.progress * 100)}%` }}
-                />
+            <div className="rounded-2xl bg-[#0D0A14]/90 border border-fuchsia-400/35 shadow-[0_12px_40px_rgba(192,38,211,0.28)] px-3.5 py-2.5 space-y-2">
+              {/* Top Row: Deck A <-> Crossfader <-> Deck B */}
+              <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3">
+                {/* DECK A (Outgoing) */}
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="relative w-10 h-10 rounded-xl overflow-hidden shrink-0 border border-white/15">
+                    {currentTrack?.thumbnail ? (
+                      <img
+                        src={currentTrack.thumbnail}
+                        alt=""
+                        className="w-full h-full object-cover"
+                        style={{ opacity: Math.max(0.35, 1 - djState.progress * 0.65) }}
+                      />
+                    ) : (
+                      <div className="w-full h-full bg-white/10 flex items-center justify-center">
+                        <Disc3 className="w-4 h-4 text-neutral-400" />
+                      </div>
+                    )}
+                    <span className="absolute bottom-0 inset-x-0 bg-black/75 text-[8px] font-bold text-center text-fuchsia-200 tracking-wider">
+                      DECK A
+                    </span>
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-semibold text-white truncate">
+                      {currentTrack?.title || "Deck A"}
+                    </div>
+                    <div className="flex items-center gap-1.5 text-[10px] font-mono text-neutral-400">
+                      <span>{djState.activeBpm ? `${Math.round(djState.activeBpm)} BPM` : "—"}</span>
+                      {djState.activeKey && <span>· {djState.activeKey}</span>}
+                    </div>
+                    {/* Deck A Live Bass EQ Meter (drops at Bass Swap) */}
+                    <div className="mt-1 flex items-center gap-1">
+                      <span className="text-[8px] font-mono text-neutral-400 w-6">BAS</span>
+                      <div className="flex-1 h-1 rounded-full bg-white/10 overflow-hidden">
+                        <div
+                          className="h-full bg-fuchsia-400 transition-all duration-150"
+                          style={{
+                            width: `${Math.round(
+                              (djState.progress < 0.45
+                                ? 1
+                                : djState.progress < 0.58
+                                  ? 1 - (djState.progress - 0.45) / 0.13
+                                  : 0) * 100
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* CENTER: Live DJ Badge & Bass Swap Indicator */}
+                <div className="flex flex-col items-center gap-1 shrink-0 px-1">
+                  <div
+                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wide border transition-all ${
+                      djState.bassSwapped
+                        ? "bg-emerald-500/25 border-emerald-400/60 text-emerald-200 shadow-[0_0_14px_rgba(16,185,129,0.45)]"
+                        : "bg-fuchsia-500/25 border-fuchsia-400/50 text-fuchsia-100"
+                    }`}
+                  >
+                    <Disc3 className="w-3 h-3 animate-spin" />
+                    <span>{djState.bassSwapped ? "BASS SWAP" : "DJ MIX"}</span>
+                  </div>
+                  {djState.tempoMatched && (
+                    <span className="text-[9px] font-mono text-emerald-300/90">
+                      Tempo Eşitlendi
+                    </span>
+                  )}
+                </div>
+
+                {/* DECK B (Incoming) */}
+                <div className="flex items-center gap-2.5 min-w-0 flex-row-reverse text-right">
+                  <div className="relative w-10 h-10 rounded-xl overflow-hidden shrink-0 border border-emerald-400/40 shadow-[0_0_12px_rgba(16,185,129,0.25)]">
+                    {djState.nextThumbnail ? (
+                      <img
+                        src={djState.nextThumbnail}
+                        alt=""
+                        className="w-full h-full object-cover"
+                        style={{ opacity: Math.min(1, 0.35 + djState.progress * 0.65) }}
+                      />
+                    ) : (
+                      <div className="w-full h-full bg-white/10 flex items-center justify-center">
+                        <Disc3 className="w-4 h-4 text-emerald-300" />
+                      </div>
+                    )}
+                    <span className="absolute bottom-0 inset-x-0 bg-emerald-950/85 text-[8px] font-bold text-center text-emerald-200 tracking-wider">
+                      DECK B
+                    </span>
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-semibold text-white truncate">
+                      {djState.nextTitle || "Deck B"}
+                    </div>
+                    <div className="flex items-center justify-end gap-1.5 text-[10px] font-mono text-emerald-300/90">
+                      <span>{djState.nextBpm ? `${Math.round(djState.nextBpm)} BPM` : "—"}</span>
+                      {djState.nextKey && <span>· {djState.nextKey}</span>}
+                    </div>
+                    {/* Deck B Live Bass EQ Meter (slams in at Bass Swap) */}
+                    <div className="mt-1 flex items-center gap-1 flex-row-reverse">
+                      <span className="text-[8px] font-mono text-emerald-300 w-6">BAS</span>
+                      <div className="flex-1 h-1 rounded-full bg-white/10 overflow-hidden">
+                        <div
+                          className="h-full bg-emerald-400 transition-all duration-150 ml-auto"
+                          style={{
+                            width: `${Math.round(
+                              (djState.progress < 0.45
+                                ? 0.1
+                                : djState.progress < 0.58
+                                  ? 0.1 + 0.9 * ((djState.progress - 0.45) / 0.13)
+                                  : 1) * 100
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
-            </>
+
+              {/* Bottom Row: Animated Physical Crossfader Track */}
+              <div className="relative h-4 flex items-center">
+                <div className="absolute inset-x-0 h-1.5 rounded-full bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-fuchsia-500 via-violet-400 to-emerald-400 transition-all duration-150"
+                    style={{ width: `${Math.round(djState.progress * 100)}%` }}
+                  />
+                </div>
+                {/* Center Bass Swap Notch */}
+                <div
+                  className={`absolute left-1/2 -translate-x-1/2 w-0.5 h-3 rounded-full ${
+                    djState.bassSwapped ? "bg-emerald-300 shadow-[0_0_8px_#34d399]" : "bg-white/30"
+                  }`}
+                />
+                {/* Moving Crossfader Knob */}
+                <div
+                  className="absolute top-1/2 -translate-y-1/2 -ml-2.5 w-5 h-3.5 rounded-md bg-[#F5F4F0] border border-black/40 shadow-[0_0_12px_rgba(217,70,239,0.7)] transition-all duration-150 flex items-center justify-center"
+                  style={{ left: `${Math.round(djState.progress * 100)}%` }}
+                >
+                  <span className="w-0.5 h-2 rounded-full bg-fuchsia-600" />
+                </div>
+              </div>
+            </div>
           ) : (
-            <span className="truncate">
-              Sonraki hazırlanıyor:{" "}
-              <strong className="text-white">{djState.nextTitle || "..."}</strong>
-              {djState.nextBpm ? ` (${Math.round(djState.nextBpm)} BPM)` : ""}
-            </span>
+            <div className="mx-auto w-fit px-3.5 py-1.5 rounded-full bg-fuchsia-950/75 border border-fuchsia-400/35 text-fuchsia-100 text-xs flex items-center gap-2 shadow-lg">
+              {djState.nextThumbnail && (
+                <img
+                  src={djState.nextThumbnail}
+                  alt=""
+                  className="w-5 h-5 rounded-md object-cover shrink-0"
+                />
+              )}
+              <Disc3 className="w-3.5 h-3.5 text-fuchsia-300 animate-spin shrink-0" />
+              <span className="truncate max-w-[60vw]">
+                Sonraki hazırlanıyor:{" "}
+                <strong className="text-white">{djState.nextTitle || "..."}</strong>
+                {djState.nextBpm ? ` (${Math.round(djState.nextBpm)} BPM)` : ""}
+              </span>
+            </div>
           )}
         </div>
       )}
@@ -1183,6 +1323,21 @@ export function FullPlayer({
                         style={{ opacity: 0, filter: "hue-rotate(155deg) saturate(2.4)" }}
                         className="pointer-events-none absolute inset-0 w-full h-full object-cover mix-blend-screen will-change-transform"
                       />
+                      {/* Live DJ Incoming Deck B Cover Art Crossfade Morph */}
+                      {djMixEnabled &&
+                        djState?.phase === "mixing" &&
+                        djState.nextThumbnail && (
+                          <img
+                            src={djState.nextThumbnail}
+                            alt={djState.nextTitle || ""}
+                            aria-hidden="true"
+                            style={{
+                              opacity: Math.max(0, Math.min(1, djState.progress)),
+                              transform: `scale(${(1.08 - djState.progress * 0.08).toFixed(3)})`,
+                            }}
+                            className="pointer-events-none absolute inset-0 w-full h-full object-cover transition-all duration-150"
+                          />
+                        )}
                     </>
                   ) : (
                     <div className="w-full h-full flex items-center justify-center text-neutral-600">

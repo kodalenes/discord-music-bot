@@ -39,6 +39,8 @@ export interface DjLiveState {
   nextBpm: number | null;
   nextKey: string | null;
   nextTitle: string | null;
+  nextArtist: string | null;
+  nextThumbnail: string | null;
   tempoMatched: boolean;
   bassSwapped: boolean;
 }
@@ -332,6 +334,8 @@ export class AutoDjMixer {
       nextBpm: this.deckB?.analysis?.bpm ?? null,
       nextKey: this.deckB?.analysis?.keyLabel ?? null,
       nextTitle: this.deckB?.track.title ?? null,
+      nextArtist: this.deckB?.track.artist ?? null,
+      nextThumbnail: this.deckB?.track.thumbnail ?? null,
       tempoMatched: this.mixTempoMatched,
       bassSwapped: this.mixActive && progress >= 0.5,
     };

@@ -228,6 +228,8 @@ export class MusicManager {
     nextBpm: null,
     nextKey: null,
     nextTitle: null,
+    nextArtist: null,
+    nextThumbnail: null,
     tempoMatched: false,
     bassSwapped: false,
   };

@@ -39,6 +39,8 @@ interface VisualizerCanvasProps {
   stageMode: "stage" | "cinema" | "vj";
   reactorIntensity: ReactorIntensity;
   scenePreset: VisualScenePreset;
+  djMixProgress?: number;
+  djBassSwapped?: boolean;
   subscribe: (fn: FrameSubscriber) => () => void;
 }
 
@@ -270,6 +272,8 @@ export function VisualizerCanvas({
   stageMode,
   reactorIntensity,
   scenePreset,
+  djMixProgress = 0,
+  djBassSwapped = false,
   subscribe,
 }: VisualizerCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -280,6 +284,8 @@ export function VisualizerCanvas({
     stageMode,
     reactorIntensity,
     scenePreset,
+    djMixProgress,
+    djBassSwapped,
   });
 
   useEffect(() => {
@@ -290,8 +296,19 @@ export function VisualizerCanvas({
       stageMode,
       reactorIntensity,
       scenePreset,
+      djMixProgress,
+      djBassSwapped,
     };
-  }, [palette, isPlaying, audioFilter, stageMode, reactorIntensity, scenePreset]);
+  }, [
+    palette,
+    isPlaying,
+    audioFilter,
+    stageMode,
+    reactorIntensity,
+    scenePreset,
+    djMixProgress,
+    djBassSwapped,
+  ]);
 
   const pointerRef = useRef({ x: -9999, y: -9999, active: false });
 
@@ -527,6 +544,7 @@ export function VisualizerCanvas({
 
     let spotSweep = 0;
     let colorCycle = 0;
+    let prevBassSwapped = false;
 
     const draw = (frame: AudioReactorFrame, dt: number) => {
       const {
@@ -536,7 +554,11 @@ export function VisualizerCanvas({
         stageMode: mode,
         reactorIntensity: level,
         scenePreset: preset,
+        djMixProgress: mixProg,
+        djBassSwapped: bassSwapped,
       } = propsRef.current;
+
+      const isMixing = mixProg > 0.01 && mixProg < 0.99;
 
       const palKey = `${pal.primary.join(",")}|${pal.secondary.join(",")}|${pal.highlight.join(",")}`;
       if (!bank.key.startsWith(palKey)) {
@@ -583,6 +605,30 @@ export function VisualizerCanvas({
       const cx = isFullVj || width < 520 ? width * 0.5 : width * 0.31;
       const cy = isFullVj ? height * 0.48 : height * 0.46;
       const maxDim = Math.max(width, height);
+
+      // Dramatic volumetric surge right when DJ Bass Swap fires!
+      if (bassSwapped && !prevBassSwapped && !prefersReducedMotion) {
+        colorCycle = (colorCycle + 2) % 4;
+        spawnVaporWave(cx, cy, 35, maxDim * 1.0, 680 * levelMult, 0.9, 2);
+        spawnVaporWave(cx, cy, 60, maxDim * 0.85, 520 * levelMult, 0.78, 3);
+        spawnCloudFlash(cx, cy, 380 * levelMult, 2, 0.42);
+        for (let p = 0; p < 6; p++) {
+          const ang = (p / 6) * Math.PI * 2;
+          spawnBurstPuff(
+            cx + Math.cos(ang) * 24,
+            cy + Math.sin(ang) * 24,
+            Math.cos(ang) * 320 * levelMult,
+            Math.sin(ang) * 320 * levelMult,
+            125 * levelMult,
+            260 * levelMult,
+            (p % 4) as 0 | 1 | 2 | 3,
+            1,
+            0.9,
+            0.85
+          );
+        }
+      }
+      prevBassSwapped = bassSwapped;
 
       // =====================================================================
       // EXPLOSIVE BEAT / DROP TRIGGERS (FAST & LEAN)
@@ -721,13 +767,14 @@ export function VisualizerCanvas({
       const drag = Math.pow(0.92, dt * 60);
       const turbStrength = prefersReducedMotion
         ? 20
-        : (isAmbient ? 85 : 220 + energy * 380 + beat * 260) * levelMult;
+        : (isAmbient ? 85 : 220 + energy * 380 + beat * 260) *
+          levelMult *
+          (isMixing ? 1.45 : 1);
       const speedFactor = prefersReducedMotion
         ? 0.25
         : playing || frame.isLive
-          ? isAmbient
-            ? 0.9
-            : 1.8 + energy * 3.4 + treble * 1.8
+          ? (isAmbient ? 0.9 : 1.8 + energy * 3.4 + treble * 1.8) *
+            (isMixing ? 1.4 : 1)
           : 0.4;
 
       for (let i = 0; i < cloudCount; i++) {
