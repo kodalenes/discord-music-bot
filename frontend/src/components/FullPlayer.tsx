@@ -47,6 +47,7 @@ import type {
 } from "../types";
 import { rgbCss, type CoverPalette } from "../colorPalette";
 import { formatDuration, extractYouTubeVideoId } from "../utils";
+import { socket } from "../socket";
 import { AUDIO_PRESET_LIST } from "./AudioStudioModal";
 import { useTrackMenu } from "./TrackContextMenu";
 import { useActionFeedback } from "./ActionFeedback";
@@ -152,6 +153,9 @@ export function FullPlayer({
     receivedAt,
     voicePingMs,
     audioSettings,
+    djMixEnabled,
+    djCrossfadeSec,
+    djState,
     volume,
     loopMode,
     autoplay,
@@ -165,6 +169,8 @@ export function FullPlayer({
     useState<ReactorIntensity>("extreme");
   const [scenePreset, setScenePreset] = useState<VisualScenePreset>("auto");
   const [showAudioMenu, setShowAudioMenu] = useState(false);
+  const [showDjMenu, setShowDjMenu] = useState(false);
+  const [isSmartSorting, setIsSmartSorting] = useState(false);
   const [tapFeedback, setTapFeedback] = useState<string | null>(null);
   const [isSeeking, setIsSeeking] = useState(false);
   const [localSeekPos, setLocalSeekPos] = useState(0);
@@ -607,6 +613,126 @@ export function FullPlayer({
         </div>
 
         <div className="flex items-center justify-end gap-1.5 sm:gap-2 shrink-0 relative">
+          {/* Auto-DJ Level-3 Mixer Controls (Crossfade + Bass Swap + Harmonic Sort) */}
+          <div className="relative">
+            <button
+              onClick={() => {
+                setShowDjMenu((prev) => !prev);
+                setShowAudioMenu(false);
+              }}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-semibold border cursor-pointer btn-tactile ${
+                djState?.phase === "mixing"
+                  ? "bg-fuchsia-500/30 border-fuchsia-400/60 text-fuchsia-100 shadow-[0_0_18px_rgba(217,70,239,0.4)] animate-pulse"
+                  : djMixEnabled
+                    ? "bg-fuchsia-500/18 border-fuchsia-400/40 text-fuchsia-200"
+                    : "bg-white/[0.06] border-white/12 text-neutral-300 hover:bg-white/[0.14]"
+              }`}
+              title="Auto-DJ Mix (Beat-Match, Tempo Eşitleme & Bass Swap)"
+            >
+              <Disc3
+                className={`w-3.5 h-3.5 ${
+                  djState?.phase === "mixing" ? "animate-spin" : ""
+                }`}
+              />
+              <span className="hidden sm:inline">
+                {djState?.phase === "mixing"
+                  ? "DJ Mix Aktif"
+                  : djMixEnabled
+                    ? djState?.activeBpm
+                      ? `DJ · ${Math.round(djState.activeBpm)} BPM`
+                      : "DJ Mix"
+                    : "DJ Kapalı"}
+              </span>
+            </button>
+
+            {showDjMenu && (
+              <div className="absolute right-0 mt-2 w-68 rounded-2xl bg-[#111117]/95 border border-white/12 shadow-2xl p-3 z-50 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <div className="text-[11px] font-semibold text-white">
+                      Auto-DJ Mix (Seviye 3)
+                    </div>
+                    <div className="text-[10px] text-neutral-400">
+                      Beat-Match · Bass Swap · Tempo Eşitleme
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => {
+                      socket.emit("player:setDjMix", {
+                        enabled: !djMixEnabled,
+                      });
+                    }}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer transition-colors ${
+                      djMixEnabled
+                        ? "bg-fuchsia-500 text-white"
+                        : "bg-white/10 text-neutral-300 hover:bg-white/20"
+                    }`}
+                  >
+                    {djMixEnabled ? "AÇIK" : "KAPALI"}
+                  </button>
+                </div>
+
+                {djState?.activeBpm && (
+                  <div className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-white/[0.05] text-[11px] font-mono text-fuchsia-200">
+                    <span>Tempo: {djState.activeBpm} BPM</span>
+                    <span>Ton: {djState.activeKey || "—"}</span>
+                  </div>
+                )}
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] text-neutral-300">
+                    <span>Geçiş Süresi (Crossfade)</span>
+                    <span className="font-mono text-fuchsia-300">
+                      {djCrossfadeSec ?? 8} sn
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-5 gap-1">
+                    {[4, 6, 8, 10, 12].map((sec) => (
+                      <button
+                        key={sec}
+                        onClick={() => {
+                          socket.emit("player:setDjMix", { crossfadeSec: sec });
+                        }}
+                        className={`py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors ${
+                          (djCrossfadeSec ?? 8) === sec
+                            ? "bg-fuchsia-500/35 border border-fuchsia-400/50 text-fuchsia-100"
+                            : "bg-white/8 hover:bg-white/16 text-neutral-300"
+                        }`}
+                      >
+                        {sec}s
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="border-t border-white/10 pt-2">
+                  <button
+                    disabled={queue.length < 2 || isSmartSorting}
+                    onClick={() => {
+                      setIsSmartSorting(true);
+                      socket.emit("queue:smartSort", () => {
+                        setIsSmartSorting(false);
+                        setShowDjMenu(false);
+                      });
+                    }}
+                    className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-xl bg-fuchsia-500/20 hover:bg-fuchsia-500/30 disabled:opacity-40 border border-fuchsia-400/40 text-fuchsia-100 text-[11px] font-semibold cursor-pointer transition-colors"
+                  >
+                    {isSmartSorting ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {isSmartSorting
+                        ? "BPM & Ton Analiz Ediliyor..."
+                        : "Sırayı Harmonik Diz (BPM + Ton)"}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* Auto Audio Sync Status & Optional Sync Offset / Mic Menu */}
           <div className="relative">
             <button
@@ -825,6 +951,38 @@ export function FullPlayer({
           )}
         </div>
       </div>
+
+      {/* Live Auto-DJ Transition HUD */}
+      {djMixEnabled && djState && djState.phase !== "idle" && (
+        <div className="relative z-20 mx-auto mt-2 px-3.5 py-1.5 rounded-full bg-fuchsia-950/75 border border-fuchsia-400/40 text-fuchsia-100 text-xs flex items-center gap-2.5 shadow-lg max-w-[92vw]">
+          <Disc3 className="w-3.5 h-3.5 text-fuchsia-300 animate-spin shrink-0" />
+          {djState.phase === "mixing" ? (
+            <>
+              <span className="font-semibold shrink-0">
+                DJ MIX{djState.bassSwapped ? " · BASS SWAP" : ""}
+              </span>
+              {djState.activeBpm && djState.nextBpm && (
+                <span className="font-mono text-[11px] text-fuchsia-200/90 shrink-0">
+                  {Math.round(djState.activeBpm)} → {Math.round(djState.nextBpm)} BPM
+                  {djState.tempoMatched ? " (Eşitlendi)" : ""}
+                </span>
+              )}
+              <div className="w-20 h-1.5 rounded-full bg-white/15 overflow-hidden shrink-0">
+                <div
+                  className="h-full bg-gradient-to-r from-fuchsia-400 to-emerald-300 transition-all duration-150"
+                  style={{ width: `${Math.round(djState.progress * 100)}%` }}
+                />
+              </div>
+            </>
+          ) : (
+            <span className="truncate">
+              Sonraki hazırlanıyor:{" "}
+              <strong className="text-white">{djState.nextTitle || "..."}</strong>
+              {djState.nextBpm ? ` (${Math.round(djState.nextBpm)} BPM)` : ""}
+            </span>
+          )}
+        </div>
+      )}
 
       {/* Non-intrusive Audio Error Banner */}
       {audioStatusError && (

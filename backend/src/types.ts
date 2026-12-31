@@ -274,6 +274,18 @@ export interface SyncTickPayload {
   serverTimestamp: number;
 }
 
+export interface DjLiveState {
+  phase: "idle" | "preparing" | "mixing";
+  progress: number;
+  activeBpm: number | null;
+  activeKey: string | null;
+  nextBpm: number | null;
+  nextKey: string | null;
+  nextTitle: string | null;
+  tempoMatched: boolean;
+  bassSwapped: boolean;
+}
+
 export interface PlayerState {
   currentTrack: QueueTrack | null;
   queue: QueueTrack[];
@@ -289,6 +301,9 @@ export interface PlayerState {
   autoplay: boolean;
   audioFilter: AudioFilterPreset;
   audioSettings?: CustomAudioSettings;
+  djMixEnabled?: boolean;
+  djCrossfadeSec?: number;
+  djState?: DjLiveState;
   sessionPlayCount: number;
   voiceChannel?: VoiceChannelInfo | null;
 }
@@ -352,6 +367,13 @@ export interface ClientToServerEvents {
     callback?: (ack: ActionAck) => void
   ) => void;
   "player:volume": (volume: number, callback?: (ack: ActionAck) => void) => void;
+  "player:setDjMix": (
+    payload: { enabled?: boolean; crossfadeSec?: number },
+    callback?: (ack: ActionAck) => void
+  ) => void;
+  "queue:smartSort": (
+    callback?: (ack: ActionAck & { sorted?: number }) => void
+  ) => void;
   "user:setNickname": (nickname: string) => void;
   "browse:explore": (
     optionsOrCallback:

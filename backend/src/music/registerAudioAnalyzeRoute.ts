@@ -2,8 +2,8 @@ import type { Express, Request, Response } from "express";
 
 const VIDEO_ID_REGEX = /^[a-zA-Z0-9_-]{11}$/;
 const MAX_AUDIO_BYTES = 14 * 1024 * 1024; // 14 MB
-const IOS_CLIENT_VERSION = "21.32.4";
-const IOS_USER_AGENT = `com.google.ios.youtube/${IOS_CLIENT_VERSION} (iPhone16,2; U; CPU iOS 18_5 like Mac OS X;)`;
+export const IOS_CLIENT_VERSION = "21.32.4";
+export const IOS_USER_AGENT = `com.google.ios.youtube/${IOS_CLIENT_VERSION} (iPhone16,2; U; CPU iOS 18_5 like Mac OS X;)`;
 
 interface CachedAudioUrl {
   url: string;
@@ -22,7 +22,7 @@ interface RawAdaptiveFormat {
 
 const urlCache = new Map<string, CachedAudioUrl>();
 
-async function resolveAudioStreamUrl(
+export async function resolveAudioStreamUrl(
   videoId: string,
   preferLc: boolean,
   skipCache = false

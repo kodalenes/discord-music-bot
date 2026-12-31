@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { Response as ExpressResponse } from "express";
 import {
   Client,
   GatewayIntentBits,
@@ -38,6 +39,12 @@ import {
   type ListeningAnalysisProfile,
 } from "./StatsStore.js";
 import { YoutubeBrowseService } from "./YoutubeBrowseService.js";
+import { AutoDjMixer, type DjLiveState } from "./dj/AutoDjMixer.js";
+import {
+  analyzeTrackForDj,
+  computeDjCompatibility,
+  type TrackDjAnalysis,
+} from "./dj/TrackAnalyzer.js";
 
 const URL_REGEX = /^https?:\/\//i;
 const EMPTY_CHANNEL_LEAVE_MS = 5 * 60 * 1000;
@@ -209,6 +216,23 @@ export class MusicManager {
   private rejoinTimer: NodeJS.Timeout | null = null;
   private emptyChannelTimer: NodeJS.Timeout | null = null;
 
+  // Level-3 Auto-DJ 2-Deck Mixer state
+  private djMixEnabled = true;
+  private djStreamActive = false;
+  private djStreamId = randomUUID();
+  private djState: DjLiveState = {
+    phase: "idle",
+    progress: 0,
+    activeBpm: null,
+    activeKey: null,
+    nextBpm: null,
+    nextKey: null,
+    nextTitle: null,
+    tempoMatched: false,
+    bassSwapped: false,
+  };
+  private readonly djMixer: AutoDjMixer;
+
   private readonly onStateChange: (state: PlayerState) => void;
   private readonly onStatsChange?: (stats: ListeningStats) => void;
   private readonly onSyncTick?: (payload: SyncTickPayload) => void;
@@ -221,6 +245,54 @@ export class MusicManager {
     this.onStateChange = onStateChange;
     this.onStatsChange = onStatsChange;
     this.onSyncTick = onSyncTick;
+
+    this.djMixer = new AutoDjMixer({
+      getNextTrackForMix: (current) => this.resolveNextTrackForDjMix(current),
+      onTrackPromoted: (nextTrack, prevTrack) => {
+        if (prevTrack) {
+          this.statsStore.recordComplete(prevTrack);
+          if (this.loopMode !== "track") {
+            this.pushHistory(prevTrack);
+            if (this.loopMode === "queue") {
+              this.queue.push({ ...prevTrack, id: randomUUID() });
+            }
+          }
+        }
+        this.currentTrack = nextTrack;
+        this.paused = false;
+        this.pausedPositionMs = 0;
+        this.trackStartTimestamp = Date.now();
+        this.lastLavalinkPositionMs = this.djMixer.getPositionMs();
+        this.lastLavalinkUpdateAt = Date.now();
+        this.sessionPlayCount += 1;
+        const updatedStats = this.statsStore.recordPlay(nextTrack);
+        this.onStatsChange?.(updatedStats);
+        this.emitState();
+        this.emitSyncTick();
+      },
+      onTrackEndedWithoutNext: (finished) => {
+        this.statsStore.recordComplete(finished);
+        this.pushHistory(finished);
+        this.currentTrack = null;
+        this.paused = false;
+        this.pausedPositionMs = 0;
+        this.djStreamActive = false;
+        this.djMixer.stopEngine();
+        if (this.player) {
+          void this.player.stopTrack().catch(() => {});
+        }
+        this.emitState();
+      },
+      onDjStateChange: (state) => {
+        this.djState = state;
+        this.emitState();
+      },
+      onPositionTick: (positionMs) => {
+        this.lastLavalinkPositionMs = positionMs;
+        this.lastLavalinkUpdateAt = Date.now();
+        this.emitSyncTick();
+      },
+    });
 
     this.client = new Client({
       intents: [
@@ -507,6 +579,11 @@ export class MusicManager {
 
   private attachPlayerEvents(player: Player): void {
     player.on("start", () => {
+      if (this.djStreamActive) {
+        this.emitState();
+        this.emitSyncTick();
+        return;
+      }
       this.paused = false;
       this.trackStartTimestamp = Date.now();
       this.pausedPositionMs = 0;
@@ -526,6 +603,8 @@ export class MusicManager {
         this.voicePingMs = Math.round(data.state.ping);
       }
       if (!this.currentTrack) return;
+      // In Auto-DJ mode, exact track position comes from AutoDjMixer's PCM sample counter
+      if (this.djStreamActive) return;
       if (typeof data.state?.position === "number" && Number.isFinite(data.state.position)) {
         const now = Date.now();
         const pos = Math.max(0, data.state.position);
@@ -550,6 +629,10 @@ export class MusicManager {
 
     player.on("end", (reason) => {
       if (reason.reason === "replaced") return;
+      if (this.djStreamActive) {
+        this.djStreamActive = false;
+        return;
+      }
       if (reason.reason === "finished" && this.currentTrack) {
         this.statsStore.recordComplete(this.currentTrack);
       }
@@ -784,8 +867,208 @@ export class MusicManager {
     this.trackStartTimestamp = Date.now();
     this.lastLavalinkPositionMs = 0;
     this.lastLavalinkUpdateAt = Date.now();
-    await player.playTrack({ track: { encoded: target.encoded } });
+    await this.startTrackPlayback(player, target, {
+      quickMix: this.djStreamActive,
+    });
     this.emitState();
+  }
+
+  public attachDjHttpClient(res: ExpressResponse): void {
+    this.djMixer.attachHttpClient(res);
+  }
+
+  public async setDjMix(payload: {
+    enabled?: boolean;
+    crossfadeSec?: number;
+  }): Promise<void> {
+    if (typeof payload.crossfadeSec === "number" && Number.isFinite(payload.crossfadeSec)) {
+      this.djMixer.crossfadeSec = Math.max(3, Math.min(14, Math.round(payload.crossfadeSec)));
+    }
+
+    const prevEnabled = this.djMixEnabled;
+    if (typeof payload.enabled === "boolean") {
+      this.djMixEnabled = payload.enabled;
+    }
+
+    if (
+      prevEnabled !== this.djMixEnabled &&
+      this.currentTrack &&
+      this.player
+    ) {
+      const resumeSec = Math.max(0, this.getCurrentPositionMs() / 1000);
+      await this.startTrackPlayback(this.player, this.currentTrack, {
+        quickMix: false,
+        startSec: resumeSec,
+      });
+    } else if (!this.djMixEnabled && this.djStreamActive) {
+      this.djStreamActive = false;
+      this.djMixer.stopEngine();
+    }
+
+    this.emitState();
+  }
+
+  public async smartSortQueue(): Promise<number> {
+    if (this.queue.length < 2) return this.queue.length;
+
+    const limit = Math.min(12, this.queue.length);
+    const head = this.queue.slice(0, limit);
+    const tail = this.queue.slice(limit);
+
+    const anchorVid = this.currentTrack
+      ? extractVideoId(this.currentTrack.uri)
+      : null;
+
+    const [anchorAnalysis, ...headAnalyses] = await Promise.all([
+      anchorVid ? analyzeTrackForDj(anchorVid) : Promise.resolve(null),
+      ...head.map((t) => {
+        const vid = extractVideoId(t.uri);
+        return vid ? analyzeTrackForDj(vid) : Promise.resolve(null);
+      }),
+    ]);
+
+    const pool = head.map((track, idx) => ({
+      track,
+      analysis: headAnalyses[idx] as TrackDjAnalysis | null,
+    }));
+
+    const ordered: QueueTrack[] = [];
+    let currentRef: TrackDjAnalysis | null = anchorAnalysis;
+
+    while (pool.length > 0) {
+      if (!currentRef) {
+        const first = pool.shift()!;
+        ordered.push(first.track);
+        currentRef = first.analysis;
+        continue;
+      }
+
+      let bestIdx = 0;
+      let bestScore = -1;
+      for (let i = 0; i < pool.length; i++) {
+        const cand = pool[i];
+        const score = cand.analysis
+          ? computeDjCompatibility(currentRef, cand.analysis)
+          : 0.35;
+        if (score > bestScore) {
+          bestScore = score;
+          bestIdx = i;
+        }
+      }
+
+      const [picked] = pool.splice(bestIdx, 1);
+      ordered.push(picked.track);
+      if (picked.analysis) {
+        currentRef = picked.analysis;
+      }
+    }
+
+    this.queue = [...ordered, ...tail];
+    this.emitState();
+    return ordered.length;
+  }
+
+  private async resolveNextTrackForDjMix(
+    current: QueueTrack
+  ): Promise<QueueTrack | null> {
+    if (this.loopMode === "track") {
+      return current;
+    }
+
+    const fromQueue = this.queue.shift() ?? null;
+    if (fromQueue) {
+      this.emitState();
+      return fromQueue;
+    }
+
+    if (this.autoplay) {
+      try {
+        const excludeIds = [
+          extractVideoId(current.uri) || "",
+          ...this.history.map((t) => extractVideoId(t.uri) || ""),
+          ...this.dislikedVideoIds,
+        ].filter(Boolean);
+
+        const similar = await this.browseService.getSimilarTracks({
+          uri: current.uri,
+          title: current.title,
+          artist: current.artist,
+          excludeIds,
+        });
+
+        const node = this.getNode();
+        for (const candidate of similar) {
+          const res = await node.rest.resolve(candidate.uri);
+          if (res && res.loadType === LoadType.TRACK) {
+            return this.toQueueTrack(res.data, "Autoplay (DJ)");
+          }
+        }
+      } catch (err) {
+        console.warn("[AutoDJ Autoplay] Failed to load similar track:", err);
+      }
+    }
+
+    return null;
+  }
+
+  private async startTrackPlayback(
+    player: Player,
+    track: QueueTrack,
+    options?: { quickMix?: boolean; startSec?: number }
+  ): Promise<void> {
+    const videoId = extractVideoId(track.uri);
+    const startSec = options?.startSec ?? 0;
+
+    if (this.djMixEnabled && videoId) {
+      try {
+        if (!this.djMixer.isRunning()) {
+          this.djMixer.startEngine();
+        }
+
+        const loaded =
+          options?.quickMix && this.djStreamActive
+            ? await this.djMixer.quickMixToTrack(track)
+            : await this.djMixer.loadTrackImmediate(track, startSec);
+
+        if (loaded) {
+          if (!this.djStreamActive) {
+            this.djStreamId = randomUUID();
+            const streamUrl = `http://127.0.0.1:${config.port}/internal/dj-stream/${this.djStreamId}.ogg`;
+            const node = this.getNode();
+            const resolved = await node.rest.resolve(streamUrl);
+            if (resolved && resolved.loadType === LoadType.TRACK) {
+              this.djStreamActive = true;
+              await player.playTrack({
+                track: { encoded: resolved.data.encoded },
+              });
+            } else {
+              throw new Error("Lavalink failed to resolve internal DJ stream");
+            }
+          }
+          this.sessionPlayCount += 1;
+          const updatedStats = this.statsStore.recordPlay(track);
+          this.onStatsChange?.(updatedStats);
+          this.lastLavalinkPositionMs = Math.round(startSec * 1000);
+          this.lastLavalinkUpdateAt = Date.now();
+          this.emitSyncTick();
+          return;
+        }
+      } catch (err) {
+        console.warn(
+          "[AutoDJ] Falling back to direct Lavalink playback:",
+          err instanceof Error ? err.message : err
+        );
+      }
+    }
+
+    if (this.djStreamActive) {
+      this.djStreamActive = false;
+      this.djMixer.stopEngine();
+    }
+    await player.playTrack({
+      track: { encoded: track.encoded },
+      position: startSec > 0 ? Math.floor(startSec * 1000) : undefined,
+    });
   }
 
   private pushHistory(track: QueueTrack): void {
@@ -795,7 +1078,7 @@ export class MusicManager {
     }
   }
 
-  private async playNext(): Promise<void> {
+  private async playNext(quickMix = false): Promise<void> {
     const finished = this.currentTrack;
 
     if (finished && this.loopMode === "track") {
@@ -806,7 +1089,7 @@ export class MusicManager {
         this.trackStartTimestamp = Date.now();
         this.lastLavalinkPositionMs = 0;
         this.lastLavalinkUpdateAt = Date.now();
-        await player.playTrack({ track: { encoded: finished.encoded } });
+        await this.startTrackPlayback(player, finished, { quickMix });
         this.emitState();
         return;
       }
@@ -877,7 +1160,9 @@ export class MusicManager {
     this.trackStartTimestamp = Date.now();
     this.lastLavalinkPositionMs = 0;
     this.lastLavalinkUpdateAt = Date.now();
-    await player.playTrack({ track: { encoded: next.encoded } });
+    await this.startTrackPlayback(player, next, {
+      quickMix: quickMix && this.djStreamActive,
+    });
     this.emitState();
   }
 
@@ -902,7 +1187,9 @@ export class MusicManager {
     this.trackStartTimestamp = Date.now();
     this.lastLavalinkPositionMs = 0;
     this.lastLavalinkUpdateAt = Date.now();
-    await player.playTrack({ track: { encoded: prevTrack.encoded } });
+    await this.startTrackPlayback(player, prevTrack, {
+      quickMix: this.djStreamActive,
+    });
     this.emitState();
   }
 
@@ -1093,7 +1380,11 @@ export class MusicManager {
       this.lastLavalinkUpdateAt = Date.now();
     }
 
-    await this.player.setPaused(nextPaused);
+    if (this.djStreamActive) {
+      this.djMixer.setPaused(nextPaused);
+    } else {
+      await this.player.setPaused(nextPaused);
+    }
     this.paused = nextPaused;
     this.emitState();
     this.emitSyncTick();
@@ -1103,6 +1394,10 @@ export class MusicManager {
     if (!this.player || !this.currentTrack) return;
     const playedSeconds = Math.floor(this.getCurrentPositionMs() / 1000);
     this.statsStore.recordSkip(this.currentTrack, playedSeconds);
+    if (this.djStreamActive) {
+      await this.playNext(true);
+      return;
+    }
     await this.player.stopTrack();
   }
 
@@ -1115,7 +1410,11 @@ export class MusicManager {
     );
     const positionMs = Math.floor(clampedSec * 1000);
 
-    await this.player.seekTo(positionMs);
+    if (this.djStreamActive) {
+      await this.djMixer.seek(clampedSec);
+    } else {
+      await this.player.seekTo(positionMs);
+    }
     if (this.paused) {
       this.pausedPositionMs = positionMs;
     } else {
@@ -1185,6 +1484,9 @@ export class MusicManager {
   private getCurrentPositionMs(): number {
     if (!this.currentTrack) return 0;
     if (this.paused) return this.pausedPositionMs;
+    if (this.djStreamActive) {
+      return this.djMixer.getPositionMs();
+    }
     const speed = this.audioSettings.speed || 1.0;
     const maxMs =
       this.currentTrack.duration > 0
@@ -1237,6 +1539,9 @@ export class MusicManager {
       autoplay: this.autoplay,
       audioFilter: this.audioFilter,
       audioSettings: this.audioSettings,
+      djMixEnabled: this.djMixEnabled,
+      djCrossfadeSec: this.djMixer.crossfadeSec,
+      djState: this.djState,
       sessionPlayCount: this.sessionPlayCount,
       voiceChannel: this.getVoiceChannelInfo(),
     };

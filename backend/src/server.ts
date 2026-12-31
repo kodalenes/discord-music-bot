@@ -113,6 +113,21 @@ export function createServer(getMusicManager: () => MusicManager): AppServer {
   registerVoiceRoutes(app, voiceService, config.appAccessPin);
   registerAudioAnalyzeRoute(app, config.appAccessPin);
 
+  // Localhost-only continuous Ogg/Opus HTTP live stream for Lavalink Auto-DJ 2-Deck Mixer
+  app.get("/internal/dj-stream/:sessionId", (req, res) => {
+    const remote = req.socket.remoteAddress || "";
+    const isLocal =
+      remote === "127.0.0.1" ||
+      remote === "::1" ||
+      remote === "::ffff:127.0.0.1";
+    if (!isLocal) {
+      res.status(403).end("Forbidden");
+      return;
+    }
+    const manager = getMusicManager();
+    manager.attachDjHttpClient(res);
+  });
+
   io.on("connection", (socket: TypedSocket) => {
     const rawNick =
       typeof socket.handshake.auth?.nickname === "string"
@@ -332,6 +347,42 @@ export function createServer(getMusicManager: () => MusicManager): AppServer {
       } catch (err) {
         const message =
           err instanceof Error ? err.message : "Failed to set volume.";
+        socket.emit("error", { message });
+        callback?.({ ok: false, error: message });
+      }
+    });
+
+    socket.on("player:setDjMix", async (payload, callback) => {
+      try {
+        await manager.setDjMix(payload);
+        const nick = connectedUsers.get(socket.id) ?? "Birisi";
+        if (typeof payload.enabled === "boolean") {
+          emitActivity(
+            `${nick} Auto-DJ Mix modunu ${payload.enabled ? "açtı" : "kapattı"}`
+          );
+        }
+        callback?.({ ok: true });
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : "DJ Mix ayarlanamadı.";
+        socket.emit("error", { message });
+        callback?.({ ok: false, error: message });
+      }
+    });
+
+    socket.on("queue:smartSort", async (callback) => {
+      try {
+        const sorted = await manager.smartSortQueue();
+        const nick = connectedUsers.get(socket.id) ?? "Birisi";
+        if (sorted > 1) {
+          emitActivity(
+            `${nick} sırayı BPM & tona göre harmonik dizdi (${sorted} şarkı)`
+          );
+        }
+        callback?.({ ok: true, sorted });
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : "Sıra dizilemedi.";
         socket.emit("error", { message });
         callback?.({ ok: false, error: message });
       }
